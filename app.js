@@ -43,10 +43,16 @@ const onBackdrop=e=>{
  const r=dialog.getBoundingClientRect();
  return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;
 };
+let pendingTextEdits=null;
+function dismissDialog(){
+ pendingTextEdits?.();
+ dialog.close();
+}
+dialog.addEventListener('cancel',()=>pendingTextEdits?.());
 let backdropStart=false;
 dialog.addEventListener('pointerdown',e=>{backdropStart=onBackdrop(e)});
 dialog.addEventListener('click',e=>{
- if(backdropStart&&onBackdrop(e)&&dialog.dataset.presentation==='browse')dialog.close();
+ if(backdropStart&&onBackdrop(e)&&dialog.dataset.presentation==='browse')dismissDialog();
  backdropStart=false;
 });
 async function put(...rows){
@@ -786,7 +792,7 @@ document.addEventListener('paste',e=>{const imgs=[...(e.clipboardData?.items||[]
 document.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()});document.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();importImages(e.dataTransfer.files)});
 $('title').oninput=e=>changesField('title',e.target.value);$('body').oninput=e=>changesField('body',e.target.value);
 $('back').onclick=goHome;document.querySelector('.brand').onclick=e=>{e.preventDefault();goHome()};$('search').oninput=list;
-$('history').onclick=showHistory;$('saveVersion').onclick=()=>versionDialog();$('ai').onclick=()=>aiDialog();$('close').onclick=()=>dialog.close();
+$('history').onclick=showHistory;$('saveVersion').onclick=()=>versionDialog();$('ai').onclick=()=>aiDialog();$('close').onclick=dismissDialog;
 const savedColorKey='notee-saved-colors',maxSavedColors=6;
 let savedColors=[];
 try{
@@ -2674,7 +2680,7 @@ function showTextFormatting(){
   button.dataset.textFormat=key;button.title=title;button.setAttribute('aria-label',title);button.setAttribute('aria-pressed',String(next[key]));toggles.append(button);
  }
  family.onchange=update;size.oninput=update;size.onchange=()=>{if(size.value!=='')size.value=editTextSize(Number(size.value));update()};update();
- const apply=btn('套用',()=>{
+ const saveTextEdits=()=>{
   if(note!==owner||active()!==b)return;
   update();
   if(draft){
@@ -2682,8 +2688,7 @@ function showTextFormatting(){
    draft.format={...next};positionInlineText();
   }else if(mark){
    if(b.marks[index]!==mark||mark.locked)return;
-   const text=content.value.trim();
-   if(!text){toast('請輸入文字內容');content.focus();return}
+   const text=content.value.trim()||mark.text;
    if(text!==mark.text||Object.keys(next).some(k=>next[k]!==current[k])){
     recordReplacement(b,index,mark,{...mark,...next,text});
     if(mode==='text')showTextObjects();else refreshElementList();
@@ -2693,11 +2698,19 @@ function showTextFormatting(){
    textFormatDefaults={...next};
    try{localStorage.setItem('notee-text-format',JSON.stringify(next))}catch{}
   }
-  dialog.close();
- },'primary');
- if(content)content.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();apply.click()}};
+ };
+ if(content)content.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();dismissDialog()}};
+ const onClosed=()=>{if(!dialog.open)flush()};
+ const flush=()=>{
+  if(pendingTextEdits!==flush)return;
+  pendingTextEdits=null;
+  dialog.removeEventListener('close',onClosed);
+  saveTextEdits();
+ };
+ pendingTextEdits=flush;
+ dialog.addEventListener('close',onClosed);
  if(draft)holdInlineForDialog(draft);
- pop('文字設定',controls,toggles,sample,apply);
+ popBrowse('文字設定',controls,toggles,sample);
 }
 const shortcutKey='notee-tool-shortcuts';
 const shortcutAnchorKey='notee-shortcut-anchor';
@@ -3113,7 +3126,7 @@ withToolWheel(penTool,()=>mode==='pen'?showPenOptions():setMode('pen'),showPenOp
 withToolWheel(arrowTool,()=>['arrow','shape'].includes(mode)?showShapes():selectShapeTool(),showShapes,'.shape-option');
 withToolWheel(eraser,()=>mode==='erase'?showEraserOptions():setMode('erase'),showEraserOptions,'.eraser-type');
 withToolWheel($('label'),activateTextEditor,showTextFormatting,'select',true);
-withToolWheel(imageTool,()=>setMode(mode==='image'?'view':'image'),showPhotoSources,'.photo-source-option');
+withToolWheel(imageTool,()=>{if(mode==='image')showPhotoSources();else setMode('image')},showPhotoSources,'.photo-source-option');
 withToolWheel(photoTool,showPhotoSources,showPhotoSources,'.photo-source-option');
 withToolWheel(inkMenu,showInkMenu,showInkMenu,'input',true);
 let textTap=null;
