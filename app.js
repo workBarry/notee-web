@@ -673,7 +673,7 @@ $('backupFile').onchange=async e=>{const file=e.target.files[0];e.target.value='
 const fab=$('newNote'),wheel=$('quickWheel');
 let dragQuick=null,quickChoice=null,quietClickUntil=0;
 const actionsQuick=[
- ['文字',()=>newNote(true)],
+ ['筆記',()=>newNote()],
  ['拍照',()=>selectImageFiles('camera')],
  ['選圖',()=>selectImageFiles('photos')],
  ['貼圖',pasteBox]
@@ -701,22 +701,24 @@ function aimQuick(e){
 fab.onpointerdown=e=>{
  if(!e.isPrimary||e.button!==0||dragQuick)return;quietClickUntil=0;
  if(!wheel.hidden){closeWheel();quietClickUntil=performance.now()+700;return}
- dragQuick={id:e.pointerId,x:e.clientX,y:e.clientY,opened:false,moved:false,timer:setTimeout(openWheel,320)};
+ dragQuick={id:e.pointerId,x:e.clientX,y:e.clientY,opened:false};
 };
 fab.onpointermove=e=>{
  const d=dragQuick;if(!d||e.pointerId!==d.id)return;
- if(d.opened){aimQuick(e);return}
- if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>16){d.moved=true;clearTimeout(d.timer)}
+ if(!d.opened&&Math.hypot(e.clientX-d.x,e.clientY-d.y)>=8)openWheel();
+ if(d.opened)aimQuick(e);
 };
 function finishQuick(e,cancelled=false){
  const d=dragQuick;if(!d||e.pointerId!==d.id)return;
- clearTimeout(d.timer);dragQuick=null;
- if(d.opened||d.moved||cancelled)quietClickUntil=performance.now()+700;
+ dragQuick=null;quietClickUntil=performance.now()+700;
  if(cancelled){closeWheel();return}
- if(!d.opened)return;
+ if(!d.opened){
+  if(!$('home').hidden&&!dialog.open&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<8
+   &&fab.contains(document.elementFromPoint(e.clientX,e.clientY)))newNote();
+  return;
+ }
  aimQuick(e);const action=quickChoice?.quickAction;
- if(action){closeWheel();action()}
- else if(!wheel.hidden){const r=fab.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeWheel()}
+ closeWheel();action?.();
 }
 document.addEventListener('pointermove',e=>{if(dragQuick&&e.target!==fab)fab.onpointermove(e)});
 document.addEventListener('pointerup',e=>finishQuick(e));
@@ -725,11 +727,17 @@ fab.oncontextmenu=e=>e.preventDefault();
 fab.onkeydown=e=>{if(e.key==='ArrowUp'){e.preventDefault();wheel.hidden=false;fab.setAttribute('aria-expanded','true');wheel.firstElementChild?.focus()}};
 fab.onclick=e=>{
  if(e.detail>0&&performance.now()<quietClickUntil){e.preventDefault();return}
- closeWheel();newNote(true);
+ closeWheel();newNote();
 };
 document.addEventListener('pointerdown',e=>{if(!wheel.hidden&&!wheel.contains(e.target)&&!fab.contains(e.target))closeWheel()},true);
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!wheel.hidden){closeWheel();fab.focus()}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(dragQuick){clearTimeout(dragQuick.timer);dragQuick=null}closeWheel()}});
+function cancelQuick(){
+ if(dragQuick){dragQuick=null;quietClickUntil=performance.now()+700}
+ closeWheel();
+}
+fab.onlostpointercapture=e=>{if(dragQuick?.id===e.pointerId)cancelQuick()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(dragQuick||!wheel.hidden)){cancelQuick();fab.focus()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelQuick()});
+window.addEventListener('blur',cancelQuick);
 
 function pasteBox(){const destination=captureImageTarget(),area=el('textarea');area.placeholder='在這裡長按貼上，或按 Ctrl + V';area.setAttribute('aria-label','貼上圖片');const controls=[];if(navigator.clipboard?.read)controls.push(btn('讀取剪貼簿',async()=>{try{const items=await navigator.clipboard.read();const files=[];for(const item of items){const type=item.types.find(t=>t.startsWith('image/'));if(type)files.push(await item.getType(type))}if(!files.length){toast('剪貼簿沒有圖片');return}dialog.close();importImages(files,destination)}catch{toast('無法讀取，請長按貼上或用相簿選圖')}}));pop('貼上圖片',area,...controls);area.focus()}
 
