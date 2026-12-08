@@ -1527,6 +1527,61 @@ boardWorld.onpointercancel=boardWorld.onlostpointercapture=e=>{
  stopSpray();
  if(!stroke&&!eraseGesture&&!viewGesture)return;clearTimeout(viewGesture?.hold);stroke=null;eraseGesture=null;viewGesture=null;strokeBounds=null;if(mode==='move')syncPickList();if(active())paintEditor();
 };
+// Keep touch zoom in the canvas camera, without moving or editing the selection.
+const canvasTouches=new Map();
+let canvasPinch=null,pinchClaimed=false,selectionBeforePinch=null;
+function pinchGeometry(){
+ const [a,b]=canvasTouches.values();
+ return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+}
+document.addEventListener('pointerdown',e=>{
+ if(e.pointerType!=='touch'||!drawingStage.contains(e.target)||dialog.open||!active())return;
+ if(!canvasTouches.size)selectionBeforePinch={board:active(),elementFocus,selectedText,selectedMarks};
+ canvasTouches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(canvasTouches.size<2&&!pinchClaimed)return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(canvasTouches.size!==2||pinchClaimed)return;
+ pinchClaimed=true;
+ const first=[...canvasTouches.keys()][0],draftPanel=inlineText?.panel;
+ const cancel={pointerId:first,target:boardWorld};
+ dragText?.source.onpointercancel?.(cancel);
+ if(draftPanel?.hasPointerCapture(first))draftPanel.onpointercancel?.(cancel);
+ fullscreenTap=null;textTap=null;boardWorld.onpointercancel(cancel);
+ const b=active(),selection=selectionBeforePinch;
+ if(selection?.board===b){
+  ({elementFocus,selectedText,selectedMarks}=selection);
+  showTextObjects();refreshElementList();
+ }
+ const start=pinchGeometry(),anchor=viewPoint(b,canvasFrame(b),{clientX:start.x,clientY:start.y});
+ enterFreePan(b);
+ if(camera)canvasPinch={board:b,start,anchor,zoom:zoomFactor};
+},true);
+document.addEventListener('pointermove',e=>{
+ if(!canvasTouches.has(e.pointerId))return;
+ canvasTouches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(!pinchClaimed)return;
+ e.stopImmediatePropagation();
+ const g=canvasPinch;
+ if(!g||active()!==g.board||!camera)return;
+ const p=pinchGeometry(),r=boardWorld.getBoundingClientRect();
+ zoomFactor=Math.min(5,Math.max(1e-10,g.zoom*p.distance/g.start.distance));
+ const s=boardScale(g.board);
+ camera.x=g.anchor[0]-(p.x-r.left)/s;camera.y=g.anchor[1]-(p.y-r.top)/s;
+ schedulePan();
+},true);
+function endCanvasPinchPointer(e){
+ if(!canvasTouches.delete(e.pointerId))return;
+ if(pinchClaimed){e.stopImmediatePropagation();canvasPinch=null}
+ if(!canvasTouches.size){pinchClaimed=false;selectionBeforePinch=null}
+}
+document.addEventListener('pointerup',endCanvasPinchPointer,true);
+document.addEventListener('pointercancel',endCanvasPinchPointer,true);
+window.addEventListener('blur',()=>{canvasTouches.clear();canvasPinch=null;pinchClaimed=false;selectionBeforePinch=null});
+function preventNativeCanvasPinch(e){
+ if(e.cancelable&&(pinchClaimed||e.targetTouches.length>1))e.preventDefault();
+}
+drawingStage.addEventListener('touchstart',preventNativeCanvasPinch,{passive:false});
+drawingStage.addEventListener('touchmove',preventNativeCanvasPinch,{passive:false});
 function markRect(b,m){
  if(m.kind==='group')return rectUnion(m.members.map(child=>elementBounds(b,child)).filter(Boolean));
  if(m.kind==='image')return m.points.flatMap(([x,y])=>[x*b.w,y*b.h]);
