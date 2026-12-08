@@ -231,6 +231,7 @@ html.app-fullscreen,html.app-fullscreen body{overflow:hidden}
 .inline-canvas-text input::selection{background:#a8bc9e55;color:transparent}
 .text-format-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,110px);gap:8px}
 .text-format-controls label{display:grid;gap:4px;min-width:0;font-size:13px;font-weight:650}
+.text-format-content{grid-column:1/-1}
 .text-format-controls :is(select,input){width:100%;min-width:0;height:44px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:inherit;font:inherit}
 .text-format-toggles{display:flex;gap:5px;margin-block:10px}
 #dialogBody .text-format-toggles button{margin:0;min-width:44px}

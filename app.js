@@ -585,6 +585,7 @@ function versionPreview(owner,v){
  const footer=el('div',undefined,'version-footer');
  if(owner.headVersionId!==v.id)
   footer.append(btn('切換到此版本',()=>requestVersionSwitch(owner,v),'primary'));
+ else footer.append(btn('返回編輯',()=>dialog.close(),'primary'));
  const {head,branches}=ensureGraph(owner);
  if(v.branchId!=='main'&&v.branchId!==head?.branchId){
   const remove=btn('刪除分支',()=>confirmDeleteBranch(owner,v,'分支 '+branches.get(v.branchId)),'danger');
@@ -2653,7 +2654,12 @@ function showTextFormatting(){
  sample.setAttribute('aria-label','文字樣式預覽');
  const controls=el('div',undefined,'text-format-controls');
  const label=(name,control)=>{const item=el('label',name);control.setAttribute('aria-label',name);item.append(control);return item};
- const family=el('select'),size=el('input');
+ const family=el('select'),size=el('input'),content=mark?el('input'):null;
+ if(content){
+  content.type='text';content.maxLength=80;content.value=mark.text;
+  const contentLabel=label('文字內容',content);contentLabel.className='text-format-content';controls.append(contentLabel);
+  content.addEventListener('input',()=>{sample.textContent=content.value||'文字預覽'});
+ }
  for(const [value,name] of textFontOptions){const option=el('option',name);option.value=value;family.append(option)}
  family.value=next.fontFamily;size.type='number';size.min='8';size.max='100';size.step='0.1';size.value=roundTextSize(current.fontSize);
  controls.append(label('字型',family),label('字級 (px)',size));
@@ -2676,8 +2682,10 @@ function showTextFormatting(){
    draft.format={...next};positionInlineText();
   }else if(mark){
    if(b.marks[index]!==mark||mark.locked)return;
-   if(Object.keys(next).some(k=>next[k]!==current[k])){
-    recordReplacement(b,index,mark,{...mark,...next});
+   const text=content.value.trim();
+   if(!text){toast('請輸入文字內容');content.focus();return}
+   if(text!==mark.text||Object.keys(next).some(k=>next[k]!==current[k])){
+    recordReplacement(b,index,mark,{...mark,...next,text});
     if(mode==='text')showTextObjects();else refreshElementList();
     paintEditor();
    }
@@ -2687,6 +2695,7 @@ function showTextFormatting(){
   }
   dialog.close();
  },'primary');
+ if(content)content.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();apply.click()}};
  if(draft)holdInlineForDialog(draft);
  pop('文字設定',controls,toggles,sample,apply);
 }
