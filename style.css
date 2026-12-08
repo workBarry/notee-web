@@ -156,10 +156,10 @@ main:has(#editor:not([hidden])) .mast{display:none}.top{min-height:44px;margin:9
 .canvas-zoom .step-buttons .icon-button{padding:0}
 .canvas-zoom #canvasFullscreen{width:40px;padding:0}
 html.app-fullscreen,html.app-fullscreen body{overflow:hidden}
-.app-fullscreen #editor>:not(.board-viewport,.canvas-zoom,.tools,#canvasFullscreen,.boardbar.transfer-dragging){display:none}
+.app-fullscreen #editor>:not(.board-viewport,.canvas-zoom,.tools,.boardbar.transfer-dragging){display:none}
 .app-fullscreen .canvas-zoom{
  position:fixed;z-index:10;inset:max(10px,env(safe-area-inset-top)) auto auto max(6px,env(safe-area-inset-left));
- width:max-content;max-width:calc(100vw - max(6px,env(safe-area-inset-left)) - max(10px,env(safe-area-inset-right)) - 48px);
+ width:max-content;max-width:calc(100vw - max(6px,env(safe-area-inset-left)) - max(6px,env(safe-area-inset-right)));
  margin:0;padding:4px;flex-wrap:nowrap;
  border:1px solid #243e3126;border-radius:14px;background:#fffdf9f5;box-shadow:0 4px 18px #243e3130;
 }
@@ -190,14 +190,6 @@ html.app-fullscreen,html.app-fullscreen body{overflow:hidden}
 .fullscreen-grip span{width:16px;height:2px;background:currentColor;border-radius:2px;pointer-events:none}
 .app-fullscreen :is(.canvas-zoom,.tools).floating-moved{inset:var(--floating-y) auto auto var(--floating-x);transform:none}
 .app-fullscreen :is(.canvas-zoom,.tools).floating-raised{z-index:11}
-.app-fullscreen #canvasFullscreen{
- position:fixed;z-index:12;inset:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) auto auto;
- width:44px;min-width:44px;height:44px;display:grid;place-items:center;padding:0;
- border-color:#243e3126;background:#fffdf9f5;box-shadow:0 3px 12px #243e3126;
- opacity:0;pointer-events:none;transition:opacity .16s ease;
-}
-.app-fullscreen #canvasFullscreen:is(.revealed,:focus-visible){opacity:1;pointer-events:auto}
-@media(prefers-reduced-motion:reduce){.app-fullscreen #canvasFullscreen{transition:none}}
 .canvas-zoom #boardMenu{display:flex;align-items:center;justify-content:center;gap:5px;flex:0 1 auto;width:auto;min-width:0;max-width:200px;margin-inline-end:auto;padding:0 7px}
 #boardMenu svg{flex:none;width:19px;height:19px}
 .current-board-name{overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:inherit}

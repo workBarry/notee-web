@@ -11,7 +11,7 @@ const raster=/^data:image\/(png|jpeg|webp|gif|bmp|avif);base64,[a-z0-9+/=]+$/i;
 let db,openRequest=0;const cards=new Map();
 let note=null,boardId=null,mode='view',label='',stroke=null,toaster,aiOn=false,paintSeq=0,boardImage=null;
 const canvas=$('canvas'),ctx=canvas.getContext('2d'), dialog=$('dialog'), box=$('dialogBody');
-const freshBoard=(name='白紙',asset=null,w=720,h=520)=>({id:id(),name,asset,w,h,marks:[]});
+const freshBoard=(name='畫布',asset=null,w=720,h=520)=>({id:id(),name,asset,w,h,marks:[]});
 const makeNote=()=>{const t=stamp();return {id:id(),title:'',body:'',boards:[freshBoard()],assets:{},versions:[],updated:t}};
 const active=()=>note?.boards.find(b=>b.id===boardId);
 const showsOriginal=b=>!!b?.asset&&b.imageHidden!==true;
@@ -19,7 +19,7 @@ function boardTitle(b){
  if(b.canvasTitle)return b.canvasTitle;
  if(!b.asset&&imageMarks(b).length>1)return '合併畫布';
  const match=/^原圖 (\d+)$/.exec(b.name);
- return match?'畫布 '+match[1]:b.name;
+ return match?'畫布 '+match[1]:b.name==='白紙'?'畫布':b.name;
 }
 const imageMarks=b=>b?[...leafMarks(b.marks)].filter(m=>m.kind==='image'):[];
 const boardHasPhoto=b=>showsOriginal(b)||imageMarks(b).length>0;
@@ -381,7 +381,7 @@ async function attachImage(target,data,name=null,{board=null,head=target.headVer
  target.assets[key]=data;(target.thumbnails??={})[key]=makeThumbnail(im);
  const b=board??freshBoard(assigned,key,w,h);
  if(!board)target.boards.push(b);
- else if(!b.asset&&!b.marks.length&&b.name==='白紙')Object.assign(b,{name:assigned,asset:key,w,h});
+ else if(!b.asset&&!b.marks.length&&['畫布','白紙'].includes(b.name))Object.assign(b,{name:assigned,asset:key,w,h});
  else{
   const a=contentBounds(ctx,b),x=a.x+a.w+24,y=a.y;
   b.marks.push({kind:'image',asset:key,name:assigned,points:[[x/b.w,y/b.h],[(x+w)/b.w,(y+h)/b.h]]});
@@ -2071,7 +2071,7 @@ const zoomReadout=el('output','100%'),zoomFit=btn('符合全部',()=>{
 zoomFit.title='縮放到全部元素';
 const activeFullscreen=()=>document.fullscreenElement??document.webkitFullscreenElement;
 const fullscreenRoot=document.documentElement;
-let appFullscreen=false,fullscreenPending=false,normalCanvasView=null,fullscreenTap=null,exitFade=0;
+let appFullscreen=false,fullscreenPending=false,normalCanvasView=null,fullscreenTap=null;
 function setAppFullscreen(on){
  if(appFullscreen===on)return;
  const restoreBoard=!on&&normalCanvasView.board===active();
@@ -2079,9 +2079,7 @@ function setAppFullscreen(on){
   normalCanvasView={board:active(),key:lastLayoutKey,bounds:boardBounds,fit:fitBoard,zoom:zoomFactor,camera,
    scrollX:drawingStage.scrollLeft,scrollY:drawingStage.scrollTop,pageY:window.scrollY};
   camera=null;fitBoard=true;zoomFactor=1;drawingStage.classList.remove('free-pan');
-  $('editor').append(fullscreenButton);
  }else{
-  zoomTools.append(fullscreenButton);
   if(restoreBoard){
    const v=normalCanvasView;
    camera=v.camera;zoomFactor=v.zoom;fitBoard=v.fit;boardBounds=v.bounds;lastLayoutKey=v.key;
@@ -2090,7 +2088,7 @@ function setAppFullscreen(on){
  }
  appFullscreen=on;fullscreenRoot.classList.toggle('app-fullscreen',on);
  for(const {sync} of fullscreenBars)sync();
- fullscreenTap=null;clearTimeout(exitFade);fullscreenButton.classList.remove('revealed');
+ fullscreenTap=null;
  syncFullscreenButton();paintEditor();
  drawingStage.scrollTo(restoreBoard?normalCanvasView.scrollX:0,restoreBoard?normalCanvasView.scrollY:0);
  if(!on){window.scrollTo(0,normalCanvasView.pageY);normalCanvasView=null}
@@ -2118,11 +2116,6 @@ const fullscreenButton=btn('',async()=>{
  }finally{fullscreenPending=false}
 },'icon-button quiet');
 fullscreenButton.id='canvasFullscreen';
-function revealFullscreenExit(){
- fullscreenButton.classList.add('revealed');
- clearTimeout(exitFade);
- exitFade=setTimeout(()=>fullscreenButton.classList.remove('revealed'),3000);
-}
 function blankFullscreenPoint(e){
  const b=active();if(!b||(!boardSurface(e)&&e.target!==drawingStage))return null;
  const frame=canvasFrame(b);if(!frame.width)return null;
@@ -2150,7 +2143,6 @@ drawingStage.addEventListener('pointerup',e=>{
   // A brief tap in the fullscreen margin is navigation, not a new mark.
   textTap=null;boardWorld.onpointercancel(e);e.preventDefault();e.stopImmediatePropagation();
  }
- revealFullscreenExit();
 },true);
 function syncFullscreenButton(){
  const on=appFullscreen||!!activeFullscreen();
