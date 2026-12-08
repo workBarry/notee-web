@@ -739,7 +739,30 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(dragQuick||!wheel.
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelQuick()});
 window.addEventListener('blur',cancelQuick);
 
-function pasteBox(){const destination=captureImageTarget(),area=el('textarea');area.placeholder='在這裡長按貼上，或按 Ctrl + V';area.setAttribute('aria-label','貼上圖片');const controls=[];if(navigator.clipboard?.read)controls.push(btn('讀取剪貼簿',async()=>{try{const items=await navigator.clipboard.read();const files=[];for(const item of items){const type=item.types.find(t=>t.startsWith('image/'));if(type)files.push(await item.getType(type))}if(!files.length){toast('剪貼簿沒有圖片');return}dialog.close();importImages(files,destination)}catch{toast('無法讀取，請長按貼上或用相簿選圖')}}));pop('貼上圖片',area,...controls);area.focus()}
+async function pasteRecentImage(destination,onReady){
+ try{
+  if(!navigator.clipboard?.read){toast('此瀏覽器無法直接貼上，請從圖庫選取');return}
+  for(const item of await navigator.clipboard.read()){
+   const type=item.types.find(t=>t.startsWith('image/'));
+   if(!type)continue;
+   const image=await item.getType(type);
+   onReady?.();await importImages([image],destination);return;
+  }
+  toast('剪貼簿沒有圖片');
+ }catch{toast('無法讀取剪貼簿，請允許貼上或從圖庫選取')}
+}
+function pasteBox(){
+ const destination=captureImageTarget();
+ if(matchMedia('(pointer: coarse) and (hover: none)').matches){
+  if(dialog.open)dialog.close();
+  void pasteRecentImage(destination);return;
+ }
+ const area=el('textarea');
+ area.placeholder='在這裡按 Ctrl + V 或 ⌘V';area.setAttribute('aria-label','貼上圖片');
+ const controls=[];
+ if(navigator.clipboard?.read)controls.push(btn('貼上最近複製的圖片',()=>pasteRecentImage(destination,()=>{if(box.contains(area))dialog.close()})));
+ pop('貼上圖片',area,...controls);area.focus();
+}
 
 const imagePickerTargets=new Map();
 function selectImageFiles(field){imagePickerTargets.set(field,captureImageTarget());$(field).click()}
