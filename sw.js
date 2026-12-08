@@ -1,6 +1,6 @@
 const BASE=new URL(self.registration.scope);
 const PREFIX='notee-pages:'+BASE.pathname+':';
-const CACHE=PREFIX+'v125';
+const CACHE=PREFIX+'v126';
 const SHELL=['./','style.css','app.js','storage.js','canvas-renderer.js','versions.js','icon.svg','manifest.webmanifest']
  .map(path=>new URL(path,BASE).href);
 

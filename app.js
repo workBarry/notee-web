@@ -1850,14 +1850,18 @@ function syncGroupList(){
   const label=pickLabel(b,entry.mark),checked=selected.has(entry.mark),locked=isElementLocked(b,entry.mark);
   const row=btn('',()=>toggleGroupElement(b,entry,true),'canvas-element-row');
   row.setAttribute('aria-pressed',String(checked));row.setAttribute('aria-label',(checked?'取消勾選：':'勾選：')+label);
-  const toggle=el('span',checked?'✓':'○','element-meta');
-  row.append(listPreview(b,entry.mark),el('span',label,'element-name'),toggle);
-  if(locked){const icon=el('span',undefined,'element-lock-indicator');icon.innerHTML=closedLockIcon;row.insertBefore(icon,toggle)}
+  const status=el('span',undefined,'selected-element-status');
+  const lockIcon=el('span',undefined,'element-lock-indicator');
+  if(locked)lockIcon.innerHTML=closedLockIcon;
+  status.setAttribute('aria-hidden','true');
+  status.append(lockIcon,el('span',checked?'✓':'○','element-meta'));
+  if(locked)row.setAttribute('data-element-locked','true');
+  row.append(listPreview(b,entry.mark),el('span',label,'element-name'),status);
   const shell=el('div',undefined,'element-swipe-row'),face=el('div',undefined,'text-object-face'),[hint,trash]=makeSwipeHints();
   shell.dataset.locked=String(allLocked);showSwipeLock(hint,allLocked);
   face.append(row);shell.append(hint,trash,face);
   enableRowSwipe(shell,row,dir=>actOnCheckedGroup(b,dir<0),()=>allLocked,()=>checked);
-  row.setAttribute('aria-description','勾選後可左滑批次刪除、右滑批次鎖定或解鎖');
+  row.setAttribute('aria-description',(locked?'已鎖定。':'')+'勾選後可左滑批次刪除、右滑批次鎖定或解鎖');
   row.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight');
   row.onkeydown=e=>{if(checked&&e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.repeat&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();actOnCheckedGroup(b,e.key==='ArrowLeft')}};
   return shell;
