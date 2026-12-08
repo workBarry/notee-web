@@ -1772,25 +1772,16 @@ function syncElementActions(){
  boardWorld.classList.toggle('element-scoped',!!currentElement()&&mode!=='view');
 }
 function elementListMode(){
- if(mode!=='move')return mode;
+ if(mode!=='move')return mode==='text'?'':mode;
  const focus=currentElement();
- if(!focus)return '';
- const kind=focus.mark?.kind??'image';
- return kind==='text'?'':kind;
+ return focus?(focus.mark?.kind??'image'):'';
 }
-const showsElementList=()=>['arrow','shape','pen','image','group'].includes(elementListMode());
+const showsElementList=()=>['arrow','shape','pen','image','group','text'].includes(elementListMode());
 function syncPickList(reveal=false){
- const b=active(),focus=currentElement(b);
- const index=focus?.mark?.kind==='text'?b.marks.indexOf(focus.mark):-1;
- setTextListOpen(index>=0);
- selectedText=index>=0?{board:b.id,index}:null;
- if(index>=0)showTextObjects();
+ setTextListOpen(false);
+ selectedText=null;
  refreshElementList();
- if(reveal){
-  const row=index>=0?$('textObjects').querySelector('[data-mark-index="'+index+'"]')?.closest('.text-object-item'):
-   elementList.querySelector('.canvas-element-row[aria-pressed=true]');
-  row?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
- }
+ if(reveal)elementList.querySelector('.canvas-element-row[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
 }
 function pickElementsAt(b,start,pad){
  const hits=[];
@@ -1982,7 +1973,7 @@ function refreshElementList(){
  if(!currentElement(b))elementFocus=null;
  syncElementActions();
  if(!show){elementList.replaceChildren();return}
- elementList.setAttribute('aria-label',listMode==='pen'?'筆畫清單':listMode==='image'?'圖片清單':listMode==='group'?'合併元素清單':'圖形與箭頭清單');
+ elementList.setAttribute('aria-label',listMode==='pen'?'筆畫清單':listMode==='image'?'圖片清單':listMode==='group'?'合併元素清單':listMode==='text'?'文字清單':'圖形與箭頭清單');
  const rows=[];
  const add=(mark,index)=>{
   const kind=mark?.kind??'image',name=pickLabel(b,mark);
@@ -2020,12 +2011,12 @@ function refreshElementList(){
  };
  for(let i=b.marks.length-1;i>=0;i--){
   const m=b.marks[i];
-  const matches=['pen','image','group'].includes(listMode)?m.kind===listMode:m.kind==='shape'||m.kind==='arrow';
+  const matches=['pen','image','group','text'].includes(listMode)?m.kind===listMode:m.kind==='shape'||m.kind==='arrow';
   if(matches)add(m,i);
  }
  if(listMode==='image'&&showsOriginal(b))add(null,-1);
  const scroll=elementList.scrollTop;
- elementList.replaceChildren(...(rows.length?rows:[el('p',listMode==='pen'?'尚無筆畫':listMode==='image'?'尚無圖片':'尚無圖形或箭頭','element-empty')]));
+ elementList.replaceChildren(...(rows.length?rows:[el('p',listMode==='pen'?'尚無筆畫':listMode==='image'?'尚無圖片':listMode==='text'?'尚無文字':'尚無圖形或箭頭','element-empty')]));
  elementList.scrollTop=scroll;
 }
 function positionViewBox(){
@@ -2634,11 +2625,23 @@ function holdInlineForDialog(draft){
   if(inlineText===draft&&active()===draft.board&&mode==='text')draft.field.focus({preventScroll:true});
  },{once:true});
 }
+function selectedTextElement(b=active()){
+ const mark=mode==='text'?pickedText():currentElement(b)?.mark;
+ return mark?.kind==='text'?mark:null;
+}
+function activateTextEditor(){
+ if(mode==='text'){showTextFormatting();return}
+ const b=active(),mark=selectedTextElement(b);
+ setMode('text');
+ if(!mark)return;
+ selectedText={board:b.id,index:b.marks.indexOf(mark)};
+ showTextObjects();positionViewBox();showTextFormatting();
+}
 function showTextFormatting(){
  const b=active(),owner=note;if(!b||dialog.open)return;
  commitTextObjectDraft();
  const draft=inlineText?.board===b?inlineText:null;
- const mark=draft?null:pickedText(),index=mark?b.marks.indexOf(mark):-1;
+ const mark=draft?null:selectedTextElement(b),index=mark?b.marks.indexOf(mark):-1;
  if(mark?.locked){toast('這段文字已鎖定');return}
  const stored=draft?.format??mark??textFormatDefaults;
  const current={fontFamily:stored.fontFamily??'system',fontSize:markSize(stored,b.w,b.h),
@@ -2674,7 +2677,9 @@ function showTextFormatting(){
   }else if(mark){
    if(b.marks[index]!==mark||mark.locked)return;
    if(Object.keys(next).some(k=>next[k]!==current[k])){
-    recordReplacement(b,index,mark,{...mark,...next});showTextObjects();paintEditor();
+    recordReplacement(b,index,mark,{...mark,...next});
+    if(mode==='text')showTextObjects();else refreshElementList();
+    paintEditor();
    }
   }else{
    textFormatDefaults={...next};
@@ -3084,10 +3089,10 @@ function applyQuickFont(fontFamily){
  const b=active();if(!b)return;
  if(inlineText?.board===b){inlineText.format={...inlineText.format,fontFamily};positionInlineText();return}
  commitTextObjectDraft();
- const mark=mode==='text'?pickedText():null;
+ const mark=selectedTextElement(b);
  if(mark){
   if(mark.locked){toast('這段文字已鎖定');return}
-  if((mark.fontFamily??'system')!==fontFamily){recordReplacement(b,b.marks.indexOf(mark),mark,{...mark,fontFamily});showTextObjects();paintEditor()}
+  if((mark.fontFamily??'system')!==fontFamily){recordReplacement(b,b.marks.indexOf(mark),mark,{...mark,fontFamily});if(mode==='text')showTextObjects();else refreshElementList();paintEditor()}
  }else{
   textFormatDefaults={...textFormatDefaults,fontFamily};
   try{localStorage.setItem('notee-text-format',JSON.stringify(textFormatDefaults))}catch{}
@@ -3098,7 +3103,7 @@ withToolWheel(viewTool,()=>viewTool.getAttribute('aria-pressed')==='true'?showVi
 withToolWheel(penTool,()=>mode==='pen'?showPenOptions():setMode('pen'),showPenOptions,'.paint-brush-row');
 withToolWheel(arrowTool,()=>['arrow','shape'].includes(mode)?showShapes():selectShapeTool(),showShapes,'.shape-option');
 withToolWheel(eraser,()=>mode==='erase'?showEraserOptions():setMode('erase'),showEraserOptions,'.eraser-type');
-withToolWheel($('label'),()=>{if(mode==='text')showTextFormatting();else setMode('text')},showTextFormatting,'select',true);
+withToolWheel($('label'),activateTextEditor,showTextFormatting,'select',true);
 withToolWheel(imageTool,()=>setMode(mode==='image'?'view':'image'),showPhotoSources,'.photo-source-option');
 withToolWheel(photoTool,showPhotoSources,showPhotoSources,'.photo-source-option');
 withToolWheel(inkMenu,showInkMenu,showInkMenu,'input',true);
