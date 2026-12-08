@@ -92,7 +92,8 @@ main:has(#editor:not([hidden])) .mast{display:none}.top{min-height:44px;margin:9
 .stage{position:relative}
 #editor .board-viewport{display:block;overflow:auto;max-height:66vh;overscroll-behavior-inline:contain;touch-action:pan-x pan-y}
 #editor .board-viewport.free-pan,.free-pan .board-world{overflow:clip}
-.board-world.manipulating #canvas:not(.inking){touch-action:none}
+#editor .board-viewport.canvas-gestures,.board-world.manipulating #canvas:not(.inking){touch-action:none}
+#editor .board-viewport.canvas-fixed:not(.free-pan){overflow:hidden}
 .board-world{position:relative;margin-inline:auto;touch-action:pan-x pan-y pinch-zoom;background-image:radial-gradient(#788b7838 .75px,transparent .75px);background-size:14px 14px}
 .board-world.inking{touch-action:none;cursor:crosshair}
 .tools #erase{-webkit-touch-callout:none;user-select:none;touch-action:manipulation;display:grid;place-items:center}

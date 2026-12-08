@@ -9,7 +9,7 @@ const btn=(text,fn,cls)=>{const e=el('button',text,cls);e.type='button';e.onclic
 const clone=structuredClone, id=()=>crypto.randomUUID(), stamp=()=>new Date().toISOString();
 const raster=/^data:image\/(png|jpeg|webp|gif|bmp|avif);base64,[a-z0-9+/=]+$/i;
 let db,openRequest=0;const cards=new Map();
-let note=null,boardId=null,mode='view',label='',stroke=null,toaster,aiOn=false,paintSeq=0,boardImage=null;
+let note=null,boardId=null,mode='pan',label='',stroke=null,toaster,aiOn=false,paintSeq=0,boardImage=null;
 const canvas=$('canvas'),ctx=canvas.getContext('2d'), dialog=$('dialog'), box=$('dialogBody');
 const freshBoard=(name='畫布',asset=null,w=720,h=520)=>({id:id(),name,asset,w,h,marks:[]});
 const makeNote=()=>{const t=stamp();return {id:id(),title:'',body:'',boards:[freshBoard()],assets:{},versions:[],updated:t}};
@@ -238,6 +238,8 @@ function setMode(next){
  if(['multi','select'].includes(next)){elementFocus=null;selectedMarks=null}
  if(!manipulating||next==='pan')selectedMarks=null;
  refreshShapeTool();refreshViewTool(next);refreshPenTool();refreshEraserTool();
+ drawingStage.classList.toggle('canvas-gestures',manipulating||drawing||next==='text');
+ drawingStage.classList.toggle('canvas-fixed',next==='view');
  boardWorld.classList.toggle('manipulating',manipulating);boardWorld.dataset.interaction=manipulating?next:'';
  if(eraseGesture){eraseGesture=null;strokeBounds=null;paintEditor()}
  canvas.classList.toggle('inking',drawing);
@@ -852,7 +854,7 @@ function rememberTool(key,value){
  toolChoices[key]=value;
  try{localStorage.setItem(toolStorageKey,JSON.stringify(toolChoices))}catch{}
 }
-const rememberedView=()=>['view','pan','move','select','multi'].includes(toolChoices.view)?toolChoices.view:'view';
+const rememberedView=()=>['view','pan','move','select','multi'].includes(toolChoices.view)?toolChoices.view:'pan';
 let chosenShape=shapeCatalog.find(item=>item.id===toolChoices.shape)||null;
 let eraseStyle=toolChoices.eraserStyle==='brush'?'brush':'object';
 let eraseSize=Number.isInteger(toolChoices.eraserSize)&&toolChoices.eraserSize>=6&&toolChoices.eraserSize<=72?toolChoices.eraserSize:24;
@@ -1036,7 +1038,7 @@ function showEraserOptions(){
 
 eraser.title='橡皮擦（拖曳選快捷設定）';
 
-const viewTool=$('viewMode'),viewIcon=viewTool.innerHTML;
+const viewTool=$('viewMode'),viewIcon=viewTool.innerHTML,fixedViewName='固定檢視';
 const interactionTools=new Map([
  ['move',{name:'選取元素',path:'M5 3l14 11-7 1-3 6L5 3Z'}],
  ['multi',{name:'多選元素',path:'M3 5h11v11H3z M10 16v3h11V8h-7 M6 10l2 2 3-4'}],
@@ -1051,13 +1053,14 @@ function refreshViewTool(next){
  const key=next==='view'||interactionTools.has(next)?next:rememberedView();
  if(viewTool.dataset.viewTool!==key)viewTool.innerHTML=viewToolIcon(key);
  viewTool.dataset.viewTool=key;
- viewTool.setAttribute('aria-label',interactionTools.get(key)?.name||'瀏覽');
- viewTool.title=(interactionTools.get(key)?.name||'檢視')+'（拖曳切換）';
+ const name=interactionTools.get(key)?.name||fixedViewName;
+ viewTool.setAttribute('aria-label',name);
+ viewTool.title=name+'（拖曳切換）';
 }
 function showViewOptions(){
  if(!note||dialog.open)return;
  const options=el('div',undefined,'view-options');
- for(const [key,name] of [['view','檢視'],...Array.from(interactionTools,([k,t])=>[k,t.name])]){
+ for(const [key,name] of [['view',fixedViewName],...Array.from(interactionTools,([k,t])=>[k,t.name])]){
   const item=btn('',()=>{rememberTool('view',key);dialog.close();setMode(key)},'view-option');
   item.dataset.view=key;item.setAttribute('aria-pressed',String(mode===key));
   item.innerHTML=viewToolIcon(key);item.append(el('span',name));options.append(item);
@@ -1415,7 +1418,7 @@ function schedulePan(){
  panFrame=requestAnimationFrame(()=>{panFrame=0;if(camera&&active())paintEditor()});
 }
 drawingStage.addEventListener('wheel',e=>{
- const b=active();if(!b||e.ctrlKey||e.metaKey||stroke||eraseGesture||viewGesture||dragText||canvasTransfer)return;
+ const b=active();if(!b||mode==='view'||e.ctrlKey||e.metaKey||stroke||eraseGesture||viewGesture||dragText||canvasTransfer)return;
  let {deltaX:x,deltaY:y}=e;
  if(e.shiftKey&&!x){x=y;y=0}
  if(!x&&!y)return;
@@ -1425,7 +1428,7 @@ drawingStage.addEventListener('wheel',e=>{
  camera.x+=x*unit/s;camera.y+=y*unit/s;schedulePan();
 },{passive:false});
 document.addEventListener('keydown',e=>{
- if(e.code!=='Space'||e.defaultPrevented||dialog.open||!active()||!drawingStage.matches(':hover')||e.target.closest?.('input,textarea,button,[contenteditable=true]'))return;
+ if(e.code!=='Space'||mode==='view'||e.defaultPrevented||dialog.open||!active()||!drawingStage.matches(':hover')||e.target.closest?.('input,textarea,button,[contenteditable=true]'))return;
  spacePan=true;e.preventDefault();
 });
 document.addEventListener('keyup',e=>{if(e.code==='Space')spacePan=false});
@@ -1451,6 +1454,7 @@ window.addEventListener('blur',()=>{spacePan=false;stopSpray();cancelCanvasTrans
 boardWorld.onpointerdown=e=>{
  const b=active();
  if(!boardSurface(e)||!b||!e.isPrimary)return;
+ if(mode==='view')return;
  if(e.button===1||(e.button===0&&spacePan)){startViewGesture(b,e,true);return}
  if(e.button!==0||mode==='text')return;
  const scoped=currentElement(b);
@@ -1558,7 +1562,7 @@ function pinchGeometry(){
  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
 }
 document.addEventListener('pointerdown',e=>{
- if(e.pointerType!=='touch'||!drawingStage.contains(e.target)||dialog.open||!active())return;
+ if(e.pointerType!=='touch'||!drawingStage.contains(e.target)||dialog.open||!active()||mode==='view')return;
  if(!canvasTouches.size)selectionBeforePinch={board:active(),elementFocus,selectedText,selectedMarks};
  canvasTouches.set(e.pointerId,{x:e.clientX,y:e.clientY});
  if(canvasTouches.size<2&&!pinchClaimed)return;
@@ -1585,7 +1589,7 @@ document.addEventListener('pointermove',e=>{
  if(!pinchClaimed)return;
  e.stopImmediatePropagation();
  const g=canvasPinch;
- if(!g||active()!==g.board||!camera)return;
+ if(!g||active()!==g.board||!camera||mode==='view')return;
  const p=pinchGeometry(),r=boardWorld.getBoundingClientRect();
  zoomFactor=Math.min(5,Math.max(1e-10,g.zoom*p.distance/g.start.distance));
  const s=boardScale(g.board);
@@ -2575,7 +2579,7 @@ try{shortcutButtonCenter=localStorage.getItem(shortcutAnchorKey)==='button'}catc
 let shortcutPrefs={};
 try{const saved=JSON.parse(localStorage.getItem(shortcutKey)||'null');if(saved&&typeof saved==='object'&&!Array.isArray(saved))shortcutPrefs=saved}catch{}
 const shortcutTools=[
- {id:'viewMode',name:'畫布操作',count:3,items:()=>[['view','檢視'],...[...interactionTools].map(([id,t])=>[id,t.name])],defaults:()=>['view','move','pan'],run:id=>{rememberTool('view',id);setMode(id)}},
+ {id:'viewMode',name:'畫布操作',count:3,items:()=>[['view',fixedViewName],...[...interactionTools].map(([id,t])=>[id,t.name])],defaults:()=>['view','move','pan'],run:id=>{rememberTool('view',id);setMode(id)}},
  {id:'pen',name:'畫筆',count:6,items:()=>penBrushCatalog,defaults:()=>['paint-round','paint-pencil','fountain','paint-marker','paint-water','paint-air'],run:id=>{penBrush=id;rememberPen();setMode('pen')}},
  {id:'arrow',name:'圖形',count:6,items:()=>[['arrow-basic','一般箭頭'],...shapeCatalog.map(s=>[s.id,s.label])],defaults:()=>['arrow-basic','triangle','circle','rectangle','star','line'],run:id=>pickShape(shapeCatalog.find(s=>s.id===id)??null)},
  {id:'erase',name:'橡皮擦',count:2,items:()=>[['object','整個元素'],['brush','局部擦除']],defaults:()=>['object','brush'],run:id=>{eraseStyle=id;rememberTool('eraserStyle',id);setMode('erase')}},
