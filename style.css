@@ -165,6 +165,7 @@ html.app-fullscreen,html.app-fullscreen body{overflow:hidden}
  margin:0;padding:4px;flex-wrap:nowrap;
  border:1px solid #243e3126;border-radius:14px;background:#fffdf9f5;box-shadow:0 4px 18px #243e3130;
 }
+.app-fullscreen .canvas-zoom #addPhoto{display:none}
 .app-fullscreen .canvas-zoom #boardMenu{min-width:26px}
 @media(max-width:360px){
  .app-fullscreen .canvas-zoom{padding-inline:3px}

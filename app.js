@@ -231,7 +231,7 @@ async function drawBoard(){const b=active();if(!b)return;if(navigationBoard!==b.
  }}catch{if(seq===paintSeq)toast('圖片無法顯示')}}}
 function setMode(next){
  if(next!=='text')setTextListOpen(false);
- mode=next;stroke=null;
+ mode=next;stroke=null;uncheckedGroup=null;
  const drawing=next==='pen'||next==='arrow'||next==='erase'||next==='shape';
  const manipulating=interactionTools.has(next);
  if(viewGesture){clearTimeout(viewGesture.hold);viewGesture=null;strokeBounds=null;paintEditor()}
@@ -1105,6 +1105,14 @@ function paintEditor(b=active()){
   marks:b.marks.flatMap((m,i)=>!g.indices.has(i)?[m]:g.style==='brush'?[{...m,cuts:[...(m.cuts||[]),g.cut]}]:[])
  }:b;
  let images=boardImage;
+ const resizing=canvasPinch?.board===b&&canvasPinch.tool===mode?canvasPinch.preview:null;
+ if(resizing){
+  const base=resizing.get(null),marks=b.marks.map(m=>resizing.get(m)??m);
+  if(base){
+   if(images)images={base:null,layers:new Map([[base.asset,images.base],...images.layers])};
+   visible={...b,asset:null,imageHidden:false,imageCuts:null,marks:[base,...marks]};
+  }else visible={...b,marks};
+ }
  if(viewGesture?.type==='move'&&viewGesture.board===b&&viewGesture.delta){
   if(viewGesture.base){
    const original=shiftMark(b,boardContent(b,b)[0],viewGesture.delta);
@@ -1560,7 +1568,7 @@ boardWorld.onpointercancel=boardWorld.onlostpointercapture=e=>{
  stopSpray();
  if(!stroke&&!eraseGesture&&!viewGesture)return;clearTimeout(viewGesture?.hold);stroke=null;eraseGesture=null;viewGesture=null;strokeBounds=null;if(mode==='move')syncPickList();if(active())paintEditor();
 };
-// Keep touch zoom in the canvas camera, without moving or editing the selection.
+// Pinch over a selection resizes it; navigation elsewhere changes only the camera.
 const canvasTouches=new Map();
 let canvasPinch=null,pinchClaimed=false,selectionBeforePinch=null;
 function pinchGeometry(){
@@ -1586,8 +1594,13 @@ document.addEventListener('pointerdown',e=>{
   showTextObjects();refreshElementList();
  }
  const start=pinchGeometry(),anchor=viewPoint(b,canvasFrame(b),{clientX:start.x,clientY:start.y});
+ const focus=mode==='move'?currentElement(b):null;
+ const items=focus&&!isElementLocked(b,focus.mark)?[{mark:focus.mark,index:focus.mark?b.marks.indexOf(focus.mark):-1}]:
+  ['multi','select'].includes(mode)?groupElements(b):[];
+ const bounds=rectUnion(items.map(({mark})=>elementBounds(b,mark)).filter(Boolean));
  enterFreePan(b);
- if(camera)canvasPinch={board:b,start,anchor,zoom:zoomFactor};
+ if(camera)canvasPinch={board:b,tool:mode,start,anchor,zoom:zoomFactor,items,pointers:new Set(canvasTouches.keys()),
+  pivot:inRect(anchor,bounds,8/boardScale(b))?[(bounds[0]+bounds[2])/2,(bounds[1]+bounds[3])/2]:null};
 },true);
 document.addEventListener('pointermove',e=>{
  if(!canvasTouches.has(e.pointerId))return;
@@ -1595,21 +1608,77 @@ document.addEventListener('pointermove',e=>{
  if(!pinchClaimed)return;
  e.stopImmediatePropagation();
  const g=canvasPinch;
- if(!g||active()!==g.board||!camera||mode==='view')return;
+ if(!g||active()!==g.board||!camera||mode!==g.tool)return;
  const p=pinchGeometry(),r=boardWorld.getBoundingClientRect();
- zoomFactor=Math.min(5,Math.max(1e-10,g.zoom*p.distance/g.start.distance));
+ if(g.pivot){
+  const spread=Math.abs(p.distance-g.start.distance),translation=Math.hypot(p.x-g.start.x,p.y-g.start.y);
+  if(!g.intent&&Math.max(spread,translation)<7)return;
+  g.intent??=spread>=translation?'resize':'pan';
+  if(g.intent==='resize'){
+   const factor=Math.max(.1,Math.min(10,p.distance/g.start.distance));
+   g.preview=new Map(g.items.map(({mark})=>[mark,scaleSelectedMark(g.board,mark??originalLayer(g.board),g.pivot,factor)]));
+   g.factor=factor;schedulePan();return;
+  }
+ }
+ zoomFactor=Math.min(5,Math.max(1e-10,g.zoom*(g.intent==='pan'?1:p.distance/g.start.distance)));
  const s=boardScale(g.board);
  camera.x=g.anchor[0]-(p.x-r.left)/s;camera.y=g.anchor[1]-(p.y-r.top)/s;
  schedulePan();
 },true);
 function endCanvasPinchPointer(e){
  if(!canvasTouches.delete(e.pointerId))return;
- if(pinchClaimed){e.stopImmediatePropagation();canvasPinch=null}
+ if(pinchClaimed){
+  e.stopImmediatePropagation();
+  const g=canvasPinch;
+  if(g&&!g.pointers.has(e.pointerId))return;
+  canvasPinch=null;
+  if(g?.preview){
+   if(e.type==='pointerup'&&mode===g.tool&&active()===g.board&&Math.abs(g.factor-1)>.005)commitPinchResize(g);
+   else paintEditor();
+  }
+ }
  if(!canvasTouches.size){pinchClaimed=false;selectionBeforePinch=null}
 }
 document.addEventListener('pointerup',endCanvasPinchPointer,true);
 document.addEventListener('pointercancel',endCanvasPinchPointer,true);
-window.addEventListener('blur',()=>{canvasTouches.clear();canvasPinch=null;pinchClaimed=false;selectionBeforePinch=null});
+window.addEventListener('blur',()=>{
+ const preview=canvasPinch?.preview;
+ canvasTouches.clear();canvasPinch=null;pinchClaimed=false;selectionBeforePinch=null;
+ if(preview)paintEditor();
+});
+function scaleSelectedMark(b,m,[cx,cy],factor){
+ const scaled=(x,y)=>[cx+(x-cx)*factor,cy+(y-cy)*factor];
+ const cuts=m.cuts?{cuts:m.cuts.map(c=>({...c,radius:c.radius*factor,points:c.points.map(([x,y])=>scaled(x,y))}))}:{};
+ if(m.kind==='group')return {...m,...cuts,members:m.members.map(child=>scaleSelectedMark(b,child,[cx,cy],factor))};
+ const points=m.points.map(([x,y])=>{const [u,v]=scaled(x*b.w,y*b.h);return [u/b.w,v/b.h]});
+ const size=m.kind==='text'?{fontSize:Math.max(1,Math.min(100,markSize(m,b.w,b.h)*factor))}:
+  m.kind==='image'?{}:{drawWidth:Math.max(1,Math.min(64,markStrokeWidth(m,b.w,b.h)*factor))};
+ return {...m,...cuts,...size,points};
+}
+function commitPinchResize(g){
+ const b=g.board,base=g.preview.get(null);
+ if(g.items.some(({index,mark})=>index<0?!showsOriginal(b)||isElementLocked(b,null):b.marks[index]!==mark||isElementLocked(b,mark))){paintEditor();return}
+ const changes=g.items.filter(({index})=>index>=0).map(({index,mark})=>({index,before:mark,after:g.preview.get(mark)})).sort((a,b)=>a.index-b.index);
+ if(base){
+  const previous=selectedMarks;
+  const combinedMode=['multi','select'].includes(mode);
+  changeBoards(note,()=>{
+   for(const {index,after} of changes)b.marks[index]=after;
+   b.canvasTitle??=boardTitle(b);b.asset=null;delete b.imageHidden;delete b.imageCuts;delete b.imageObjectLocked;
+   b.marks.unshift(base);
+  });
+  if(combinedMode)selectedMarks={board:b,base:false,indices:new Set([0,...Array.from(previous?.indices??[],i=>i+1)])};
+  else selectElement(b,base);
+ }else{
+  for(const {index,before,after} of changes){
+   b.marks[index]=after;
+   if(elementFocus?.mark===before)elementFocus={board:b,mark:after};
+  }
+  step(note,{kind:'markChanges',board:b.id,changes,keepGroup:true});dirtySinceVersion=true;save();
+ }
+ if(mode==='move')syncPickList();else refreshElementList();
+ paintEditor(b);
+}
 function preventPagePinch(e){
  if(e.cancelable&&(pinchClaimed||e.touches.length>1))e.preventDefault();
 }
@@ -1635,12 +1704,14 @@ function rectUnion(rects){
 const twoPointRect=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
 const inRect=([x,y],r,pad=0)=>!!r&&x>=r[0]-pad&&x<=r[2]+pad&&y>=r[1]-pad&&y<=r[3]+pad;
 const movable=m=>m&&m.locked!==true;
-function groupElements(b){
+let uncheckedGroup=null;
+function checkedGroupEntries(b){
  if(!b||selectedMarks?.board!==b)return [];
- const entries=[...selectedMarks.indices].sort((a,b)=>b-a).flatMap(i=>movable(b.marks[i])?[{mark:b.marks[i],index:i}]:[]);
- if(selectedMarks.base&&showsOriginal(b)&&!isElementLocked(b,null))entries.push({mark:null,index:-1});
+ const entries=[...selectedMarks.indices].sort((a,b)=>b-a).flatMap(i=>b.marks[i]?[{mark:b.marks[i],index:i}]:[]);
+ if(selectedMarks.base&&showsOriginal(b))entries.push({mark:null,index:-1});
  return entries;
 }
+function groupElements(b){return checkedGroupEntries(b).filter(({mark})=>!isElementLocked(b,mark))}
 function elementBounds(b,mark){
  if(!mark)return [0,0,b.w,b.h];
  const rect=markRect(b,mark);
@@ -1649,15 +1720,16 @@ function elementBounds(b,mark){
  return [rect[0]-p,rect[1]-p,rect[2]+p,rect[3]+p];
 }
 function viewRect(b){return rectUnion(groupElements(b).map(({mark})=>elementBounds(b,mark)).filter(Boolean))}
-function toggleGroupElement(b,entry){
- if(!entry){selectedMarks=null;syncGroupList();positionViewBox();return}
- if(isElementLocked(b,entry.mark)){toast('此元素已鎖定');return}
+function toggleGroupElement(b,entry,fromList=false){
+ if(!entry){selectedMarks=null;uncheckedGroup=null;syncGroupList();positionViewBox();return}
+ if(!fromList&&isElementLocked(b,entry.mark)){toast('此元素已鎖定');return}
  if(selectedMarks?.board!==b)selectedMarks={board:b,indices:new Set(),base:false};
- const s=selectedMarks;
- if(entry.index<0)s.base=!s.base;
- else if(s.indices.has(entry.index))s.indices.delete(entry.index);
+ if(uncheckedGroup?.board!==b)uncheckedGroup={board:b,marks:new Set()};
+ const s=selectedMarks,checked=entry.index<0?s.base:s.indices.has(entry.index);
+ if(checked)uncheckedGroup.marks.add(entry.mark);else uncheckedGroup.marks.delete(entry.mark);
+ if(entry.index<0)s.base=!checked;
+ else if(checked)s.indices.delete(entry.index);
  else s.indices.add(entry.index);
- if(!s.base&&!s.indices.size)selectedMarks=null;
  syncGroupList();positionViewBox();
 }
 function shiftMark(b,m,[x,y]){return rebaseLayer(m,b,b,x,y)}
@@ -1764,18 +1836,51 @@ const combineButton=btn('合併',combineSelectedElements,'quiet combine-elements
 combineButton.id='combineElements';combineButton.hidden=true;groupList.before(combineButton);
 function syncGroupList(){
  pruneElementPreviews();
- const b=active(),items=['multi','select'].includes(mode)?groupElements(b):[];
+ const b=active(),inGroup=b&&['multi','select'].includes(mode),checked=inGroup?checkedGroupEntries(b):[];
+ const selected=new Set(checked.map(e=>e.mark)),items=[...checked];
+ if(inGroup&&uncheckedGroup?.board===b)for(const mark of uncheckedGroup.marks){
+  if(selected.has(mark))continue;
+  const index=mark?b.marks.indexOf(mark):-1;
+  if(mark?index>=0:showsOriginal(b))items.push({mark,index});
+ }
+ items.sort((a,b)=>b.index-a.index);
  groupList.hidden=!items.length;
- combineButton.hidden=items.length<2;
+ combineButton.hidden=groupElements(b).length<2||!inGroup;
  inkMenu.setAttribute('aria-label',colorEntries(b).length?'選取元素顏色':'筆色');
- const y=groupList.scrollTop;
+ const y=groupList.scrollTop,allLocked=checked.every(({mark})=>isElementLocked(b,mark));
  groupList.replaceChildren(...items.map(entry=>{
-  const label=pickLabel(b,entry.mark),row=btn('',()=>toggleGroupElement(b,entry),'canvas-element-row');
-  row.setAttribute('aria-pressed','true');row.setAttribute('aria-label','取消選取：'+label);
-  row.append(listPreview(b,entry.mark),el('span',label,'element-name'),el('span','✓','element-meta'));
-  return row;
+  const label=pickLabel(b,entry.mark),checked=selected.has(entry.mark),locked=isElementLocked(b,entry.mark);
+  const row=btn('',()=>toggleGroupElement(b,entry,true),'canvas-element-row');
+  row.setAttribute('aria-pressed',String(checked));row.setAttribute('aria-label',(checked?'取消勾選：':'勾選：')+label);
+  const toggle=el('span',checked?'✓':'○','element-meta');
+  row.append(listPreview(b,entry.mark),el('span',label,'element-name'),toggle);
+  if(locked){const icon=el('span',undefined,'element-lock-indicator');icon.innerHTML=closedLockIcon;row.insertBefore(icon,toggle)}
+  const shell=el('div',undefined,'element-swipe-row'),face=el('div',undefined,'text-object-face'),[hint,trash]=makeSwipeHints();
+  shell.dataset.locked=String(allLocked);showSwipeLock(hint,allLocked);
+  face.append(row);shell.append(hint,trash,face);
+  enableRowSwipe(shell,row,dir=>actOnCheckedGroup(b,dir<0),()=>allLocked,()=>checked);
+  row.setAttribute('aria-description','勾選後可左滑批次刪除、右滑批次鎖定或解鎖');
+  row.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight');
+  row.onkeydown=e=>{if(checked&&e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.repeat&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();actOnCheckedGroup(b,e.key==='ArrowLeft')}};
+  return shell;
  }));
  groupList.scrollTop=y;
+}
+function actOnCheckedGroup(b,remove){
+ if(active()!==b||!['multi','select'].includes(mode))return;
+ const checked=checkedGroupEntries(b),targets=remove?checked.filter(({mark})=>!isElementLocked(b,mark)):checked;
+ if(!targets.length)return;
+ const lock=!checked.every(({mark})=>isElementLocked(b,mark)),base=targets.some(e=>e.index<0);
+ const changes=targets.filter(e=>e.index>=0&&(remove||isElementLocked(b,e.mark)!==lock)).map(({mark,index})=>({index,before:mark,after:remove?null:{...mark,locked:lock}})).sort((a,b)=>a.index-b.index);
+ const op={kind:'markChanges',board:b.id,changes,keepGroup:!remove};
+ if(base&&remove){op.imageHidden={before:false,after:true};b.imageHidden=true}
+ if(base&&!remove&&isElementLocked(b,null)!==lock){op.objectLock={before:!lock,after:lock};b.imageObjectLocked=lock}
+ const remaining=remove?checked.filter(({mark})=>isElementLocked(b,mark)):[];
+ for(const {index,after} of changes.slice().reverse())b.marks.splice(index,1,...(after?[after]:[]));
+ if(remove)selectedMarks={board:b,base:remaining.some(e=>e.index<0),indices:new Set(remaining.filter(e=>e.mark).map(e=>b.marks.indexOf(e.mark)))};
+ if(changes.length||op.imageHidden||op.objectLock){step(note,op);dirtySinceVersion=true;save()}
+ refreshElementList();paintEditor(b);
+ toast(remove?'已刪除 '+targets.length+' 個元素'+(remaining.length?'，保留已鎖定元素':''):lock?'已鎖定勾選元素':'已解鎖勾選元素');
 }
 function colorEntries(b){
  const scope=mode==='move'?currentElement(b):null;
@@ -1924,18 +2029,20 @@ function refreshElementList(){
 }
 function positionViewBox(){
  const b=active(),g=viewGesture;
+ const preview=canvasPinch?.board===b&&canvasPinch.tool===mode?canvasPinch.preview:null;
  groupOutlines.replaceChildren();
  if(b&&['multi','select'].includes(mode)){
   const s=boardScale(b),delta=g?.type==='move'&&g.delta?g.delta:[0,0];
   const ox=parseFloat(canvas.style.left),oy=parseFloat(canvas.style.top);
   for(const {mark} of groupElements(b)){
-   const r=elementBounds(b,mark);if(!r)continue;
+   const r=elementBounds(b,preview?.get(mark)??mark);if(!r)continue;
    const [x,y,right,bottom]=r,node=el('div',undefined,'canvas-group-outline');
    Object.assign(node.style,{left:ox+(x+delta[0])*s-3+'px',top:oy+(y+delta[1])*s-3+'px',width:(right-x)*s+6+'px',height:(bottom-y)*s+6+'px'});
    groupOutlines.append(node);
   }
  }
- const layer=mode==='text'&&currentElement(b)?.mark?.kind==='text'?null:focusedElementRect(b);
+ const focus=currentElement(b),resized=focus&&preview?.get(focus.mark);
+ const layer=resized?elementBounds(b,resized):mode==='text'&&focus?.mark?.kind==='text'?null:focusedElementRect(b);
  const rect=layer??(g?.type==='box'&&g.board===b?twoPointRect(g.start,g.last):null);
  if(!rect||(!layer&&!['move','select'].includes(mode))){viewBox.hidden=true;return}
  const s=boardScale(b),pad=g?.type==='box'?0:4,delta=g?.type==='move'&&g.delta?g.delta:[0,0];
