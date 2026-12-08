@@ -142,7 +142,8 @@ main:has(#editor:not([hidden])) .mast{display:none}.top{min-height:44px;margin:9
 .board-world[data-interaction=select]{cursor:crosshair}
 .board-world[data-interaction=pan]{cursor:grab}
 .canvas-view-selection{position:absolute;z-index:4;border:1px dashed #304f40;outline:1px solid #ffffffa0;pointer-events:none;border-radius:2px}
-.canvas-view-selection[data-preview=true]{background:#5c957124}
+.canvas-view-selection[data-preview=true]{background:#5c957124;border-style:solid}
+.canvas-view-selection[data-preview=true][data-crossing=true]{border-style:dashed}
 .tools #arrow>svg{width:21px;height:21px}
 .shape-palette{display:grid;gap:12px;padding:4px 0}
 .shape-palette h3{font-size:13px;margin:0 0 6px;color:var(--muted)}

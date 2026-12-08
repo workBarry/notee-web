@@ -1709,6 +1709,10 @@ function rectUnion(rects){
  return rects.reduce(([l,t,r,b],[x,y,u,v])=>[Math.min(l,x),Math.min(t,y),Math.max(r,u),Math.max(b,v)]);
 }
 const twoPointRect=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
+const isCrossingBox=g=>g.last[0]<g.start[0];
+function marqueeMatches([l,t,r,b],[x,y,right,bottom],crossing){
+ return crossing?l<=right&&r>=x&&t<=bottom&&b>=y:l>=x&&r<=right&&t>=y&&b<=bottom;
+}
 const inRect=([x,y],r,pad=0)=>!!r&&x>=r[0]-pad&&x<=r[2]+pad&&y>=r[1]-pad&&y<=r[3]+pad;
 const movable=m=>m&&m.locked!==true;
 let uncheckedGroup=null;
@@ -2053,7 +2057,9 @@ function positionViewBox(){
  viewBox.style.left=(parseFloat(canvas.style.left)+(x+delta[0])*s-pad)+'px';
  viewBox.style.top=(parseFloat(canvas.style.top)+(y+delta[1])*s-pad)+'px';
  viewBox.style.width=Math.max(1,(right-x)*s+pad*2)+'px';viewBox.style.height=Math.max(1,(bottom-y)*s+pad*2)+'px';
- viewBox.dataset.preview=String(g?.type==='box');viewBox.hidden=false;
+ viewBox.dataset.preview=String(g?.type==='box');
+ viewBox.dataset.crossing=String(g?.type==='box'&&isCrossingBox(g));
+ viewBox.hidden=false;
 }
 function viewPoint(b,r,e){return [(e.clientX-r.left)*b.w/r.width,(e.clientY-r.top)*b.h/r.height]}
 function startViewGesture(b,e,forcePan=false){
@@ -2125,11 +2131,12 @@ function endViewGesture(e){
  if(g.hits&&!g.delta){selectElement(b,g.hits[0].mark);syncPickList(true);positionViewBox();return}
  if(g.marquee&&!g.delta){selectMarqueeTarget(b,g.start,g.pad);return}
  if(g.type==='box'){
-  const [x,y,r,bt]=twoPointRect(g.start,g.last),indices=new Set();
+  const rect=twoPointRect(g.start,g.last),[x,y,r,bt]=rect,indices=new Set();
   if(Math.hypot(r-x,bt-y)*g.r.width/b.w<4){selectMarqueeTarget(b,g.start,g.pad);return}
+  const crossing=isCrossingBox(g);
   b.marks.forEach((m,i)=>{
-   const a=movable(m)?markRect(b,m):null;
-   if(a&&a[0]<=r&&a[2]>=x&&a[1]<=bt&&a[3]>=y)indices.add(i);
+   const bounds=movable(m)?elementBounds(b,m):null;
+   if(bounds&&marqueeMatches(bounds,rect,crossing))indices.add(i);
   });
   selectedMarks=indices.size?{board:b,indices}:null;syncGroupList();positionViewBox();return;
  }
