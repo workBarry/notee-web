@@ -1,0 +1,3 @@
+# Frontend-only publishing checkout.
+.env*
+*.json.bak
