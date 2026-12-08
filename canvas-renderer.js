@@ -1,5 +1,16 @@
+import {createSceneIndex,rectsOverlap} from './scene-index.js';
+import {drawPhoto,photoRect} from './photo-pixels.js';
 export const markFont=(w,h)=>Math.max(16,Math.min(w,h)*.042);
-export function loadImage(src){return new Promise((ok,no)=>{const image=new Image();image.onload=()=>ok(image);image.onerror=no;image.src=src})}
+function rasterSurface(){return typeof document==='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas')}
+export function loadImage(src){
+ if(typeof document==='undefined'){
+  const match=/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(src);
+  if(!match)return Promise.reject(new Error('Invalid raster'));
+  const binary=atob(match[2]),bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  return createImageBitmap(new Blob([bytes],{type:match[1]}));
+ }
+ return new Promise((ok,no)=>{const image=new Image();image.onload=()=>ok(image);image.onerror=no;image.src=src})}
 export function makeThumbnail(image){
  const scale=Math.min(1,144/Math.max(image.naturalWidth,image.naturalHeight)), c=document.createElement('canvas');
  c.width=Math.max(1,Math.round(image.naturalWidth*scale));c.height=Math.max(1,Math.round(image.naturalHeight*scale));
@@ -92,8 +103,51 @@ const shapeDefinitions=[
 export const shapeCatalog=shapeDefinitions.map(([id,label,group,paths,square=false])=>({id,label,group,paths,square}));
 const shapes=new Map(shapeCatalog.map(s=>[s.id,s]));
 export const isShape=name=>shapes.has(name);
+export function pathIsClosed(path){
+ return path.length>=4&&path[0][0]===path.at(-1)[0]&&path[0][1]===path.at(-1)[1];
+}
+export function supportsShapeFill(mark){
+ return mark?.kind==='arrow'||mark?.kind==='shape'&&(mark.shape==='doubleArrow'||!!shapes.get(mark.shape)?.paths.some(pathIsClosed));
+}
+export function isInsidePaths(paths,[x,y]){
+ let inside=false;
+ for(const path of paths){
+  if(!pathIsClosed(path))continue;
+  for(let i=1;i<path.length;i++){
+   const [ax,ay]=path[i-1],[bx,by]=path[i];
+   if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)inside=!inside;
+  }
+ }
+ return inside;
+}
+function outlinedArrow(a,b,width){
+ const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);
+ if(length<1)return [[a,b]];
+ const ux=dx/length,uy=dy/length,head=Math.min(length*.52,Math.max(width*4,length*.17));
+ const neck=[b[0]-ux*head,b[1]-uy*head],tail=Math.min(width*.52,head*.26),wing=Math.max(tail*1.65,head*.52);
+ const side=([x,y],dist)=>[x-uy*dist,y+ux*dist];
+ const first=side(a,tail);
+ return [[first,side(neck,tail),side(neck,wing),b,side(neck,-wing),side(neck,-tail),side(a,-tail),first]];
+}
+const liveInk=new WeakSet();
+export function setLiveInk(mark,active){if(active)liveInk.add(mark);else liveInk.delete(mark)}
+function penPolyline(m,w,h){
+ const raw=m.points.map(([x,y])=>[x*w,y*h]);
+ if(!m.smoothInk||raw.length<3)return raw;
+ const points=[raw[0]];
+ for(let i=1;i<raw.length-1;i++){
+  const [u,v]=raw[i-1],[x,y]=raw[i],[r,b]=raw[i+1];
+  const dx=x-u,dy=y-v,ex=r-x,ey=b-y,d=Math.hypot(dx,dy),e=Math.hypot(ex,ey);
+  // Keep very sharp intentional turns and round only the small corner around each sample.
+  const turn=d&&e?(dx*ex+dy*ey)/(d*e):1;
+  if(turn<-.35||turn>.99){points.push(raw[i]);continue}
+  const trim=Math.min(d,e)*.42,ax=x-dx/d*trim,ay=y-dy/d*trim,bx=x+ex/e*trim,by=y+ey/e*trim;
+  points.push([ax,ay],[(ax+4*x+bx)/6,(ay+4*y+by)/6], [bx,by]);
+ }
+ points.push(raw.at(-1));return points;
+}
 export function markPaths(m,w,h){
- const points=m.points.map(([u,v])=>[u*w,v*h]),a=points[0];
+ const points=m.kind==='pen'?penPolyline(m,w,h):m.points.map(([u,v])=>[u*w,v*h]),a=points[0];
  if(!a)return [];
  if(m.kind==='shape'){
   const def=shapes.get(m.shape);
@@ -103,10 +157,11 @@ export function markPaths(m,w,h){
   const size=def.square?Math.max(Math.abs(dx),Math.abs(dy)):null;
   const x2=size===null?b[0]:a[0]+(dx<0?-size:size),y2=size===null?b[1]:a[1]+(dy<0?-size:size);
   const x=Math.min(a[0],x2),y=Math.min(a[1],y2),width=Math.abs(x2-a[0]),height=Math.abs(y2-a[1]);
-  return def.paths.map(p=>p.map(([u,v])=>[x+u*width,y+v*height]));
+  return def.paths.map((p,i)=>{const q=p.map(([u,v])=>[x+u*width,y+v*height]);return m.shape==='doubleArrow'&&i>0&&m.filled!==undefined?[...q,q[0]]:q});
  }
  if(m.kind==='arrow'&&points.length>1){
   const b=points.at(-1);
+  if(m.filled!==undefined)return outlinedArrow(a,b,markStrokeWidth(m,w,h));
   return [[a,b],...arrowWings(...a,...b,strokeWidth(w,h)).map(p=>[b,p])];
  }
  if(m.kind==='pen'&&isPenBrush(m.brush)&&points.length>1)return [points];
@@ -122,7 +177,7 @@ function inkSegments(points){
  return {segments,length};
 }
 function drawNaturalBrush(g,m,w,h,width,brush){
- const points=m.points.map(([x,y])=>[x*w,y*h]),[startX,startY]=points[0];
+ const points=penPolyline(m,w,h),[startX,startY]=points[0];
  const {segments,length}=inkSegments(points);
  const alpha=g.globalAlpha;
  if(!length){
@@ -183,7 +238,7 @@ function pigmentTile(brush,color,width,variant){
  const size=Math.min(160,Math.max(28,Math.ceil(width*2.6))),key=brush+'|'+color+'|'+size+'|'+variant;
  const cached=pigmentTiles.get(key);
  if(cached)return cached;
- const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+ const canvas=rasterSurface();canvas.width=canvas.height=size;
  const c=canvas.getContext('2d'),map=c.createImageData(size,size);
  const rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)),seed=19+variant*43;
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
@@ -231,7 +286,7 @@ function pigmentTile(brush,color,width,variant){
  pigmentTiles.set(key,canvas);return canvas;
 }
 function paintDetailedStroke(g,m,w,h,width,brush){
- const points=m.points.map(([x,y])=>[x*w,y*h]);
+ const points=penPolyline(m,w,h);
  const {segments,length}=inkSegments(points),grained=brush==='paint-crayon'||brush==='paint-pencil';
  const wet=brush==='paint-water'&&m.texture===3;
  const lengthScale=brush==='paint-oil'?1.18:wet?1.72:brush==='paint-water'?1.29:1;
@@ -250,16 +305,18 @@ function paintDetailedStroke(g,m,w,h,width,brush){
  const spray=()=>{
   if(brush!=='paint-air')return;
   for(const [index,count] of m.spray??[]){
-   const p=points[index];if(!p)continue;
+   const raw=m.points[index];if(!raw)continue;
+   const p=[raw[0]*w,raw[1]*h];
    for(let n=0;n<count;n++)stamp(p[0],p[1],n*2.39996323,index*23+n+1);
   }
  };
  if(!length){stamp(...points[0],0,0);spray();return}
- const spacing=Math.max(.65,width*(wet?.29:brush==='paint-water'?.33:brush==='paint-air'?.24:grained?.23:.25),length/1600);
+ const limit=liveInk.has(m)?320:1600;
+ const spacing=Math.max(.65,width*(wet?.29:brush==='paint-water'?.33:brush==='paint-air'?.24:grained?.23:.25),length/limit);
  let i=0;
  for(const {x,y,dx,dy,d,start} of segments){
   const angle=Math.atan2(dy,dx);
-  while(i*spacing<=start+d&&i<=1601){
+  while(i*spacing<=start+d&&i<=limit+1){
    const f=clamp01((i*spacing-start)/d);
    stamp(x+dx*f,y+dy*f,angle,i);i++;
   }
@@ -269,7 +326,7 @@ function paintDetailedStroke(g,m,w,h,width,brush){
  spray();
 }
 function stampPaintBrush(g,m,w,h,width,brush){
- const points=m.points.map(([x,y])=>[x*w,y*h]);
+ const points=penPolyline(m,w,h);
  const {segments,length}=inkSegments(points),alpha=g.globalAlpha;
  const [sx,sy]=points[0];
  const dot=(x,y,rx,ry=rx,angle=0)=>{
@@ -280,7 +337,7 @@ function stampPaintBrush(g,m,w,h,width,brush){
   g.moveTo(...points[0]);for(let i=1;i<points.length;i++)g.lineTo(...points[i]);g.stroke();
  };
  if(brush==='paint-air'){
-  const tile=document.createElement('canvas'),size=Math.max(4,Math.ceil(width*2+4));
+  const tile=rasterSurface(),size=Math.max(4,Math.ceil(width*2+4));
   tile.width=tile.height=size;
   const c=tile.getContext('2d'),mid=size/2,r=width/2;
   const grad=c.createRadialGradient(mid,mid,0,mid,mid,r);
@@ -411,9 +468,9 @@ function drawMark(g,m,w,h){
   g.restore();return;
  }
  if(brush==='dash'){g.lineCap='butt';g.setLineDash([Math.max(3,width*2.2),Math.max(2,width*1.45)])}
- g.beginPath();
- for(const p of markPaths(m,w,h)){g.moveTo(...p[0]);for(let i=1;i<p.length;i++)g.lineTo(...p[i]);}
- g.stroke();g.restore();
+ const paths=markPaths(m,w,h),append=p=>{g.moveTo(...p[0]);for(let i=1;i<p.length;i++)g.lineTo(...p[i]);if(pathIsClosed(p))g.closePath()};
+ if(m.filled===true&&supportsShapeFill(m)){g.beginPath();paths.filter(pathIsClosed).forEach(append);g.fill('evenodd')}
+ g.beginPath();paths.forEach(append);g.stroke();g.restore();
 }
 export function paintPenSample(g,brush,width,color,texture=brush==='paint-water'?3:2){
  const {width:w,height:h}=g.canvas;
@@ -428,7 +485,7 @@ const maskLayers=new WeakMap();
 function withCuts(g,cuts,draw){
  if(!cuts?.length){draw(g);return}
  let layer=maskLayers.get(g.canvas);
- if(!layer){layer=document.createElement('canvas');maskLayers.set(g.canvas,layer)}
+ if(!layer){layer=rasterSurface();maskLayers.set(g.canvas,layer)}
  if(layer.width!==g.canvas.width)layer.width=g.canvas.width;
  if(layer.height!==g.canvas.height)layer.height=g.canvas.height;
  const c=layer.getContext('2d');
@@ -471,40 +528,186 @@ export function reframeTransform(m,k,x,y){
 }
 export function* leafMarks(marks){for(const m of marks)if(m.kind==='group')yield* leafMarks(m.members);else yield m}
 export function paint(g,b,im,extra,replace=null){
+ g.clearRect(0,0,b.w,b.h);
+ paintContent(g,b,im,b.marks,extra,replace);
+}
+const effectRasters=new Map();
+let effectRasterBytes=0;
+function drawInkEffects(ctx,mark,b,draw){
+ if(!mark.inkEffects?.length){draw(ctx);return}
+ const key=b.w+':'+b.h;
+ let entry=effectRasters.get(mark);
+ if(entry){effectRasters.delete(mark);effectRasterBytes-=entry.bytes}
+ if(entry?.key!==key){
+  // Use the object's local coordinates, so effects follow subsequent moves and rotation.
+  const bounds=scenePaintBounds(ctx,b,{...mark,transform:null});
+  if(!bounds){draw(ctx);return}
+  const [l,t,r,z]=bounds,w=r-l,h=z-t;
+  const density=Math.min(1,768/Math.max(w,h));
+  if(!(density>0&&w>0&&h>0)){draw(ctx);return}
+  const W=Math.ceil(w*density),H=Math.ceil(h*density);
+  const make=(x=W,y=H)=>{const c=rasterSurface();c.width=x;c.height=y;return c};
+  const original=make(),target=make(),mask=make();
+  const g=original.getContext('2d');g.setTransform(density,0,0,density,-l*density,-t*density);draw(g);
+  const dest=target.getContext('2d'),m=mask.getContext('2d');
+  dest.drawImage(original,0,0);
+  for(const e of mark.inkEffects){
+   const step=Math.min(56,Math.max(3,Math.round(e.radius*density*(e.kind==='mosaic'?.9:.65))));
+   const reduced=make(Math.ceil(W/step),Math.ceil(H/step)),s=reduced.getContext('2d');
+   s.imageSmoothingQuality='high';s.drawImage(original,0,0,reduced.width,reduced.height);
+   m.resetTransform();m.clearRect(0,0,W,H);m.globalCompositeOperation='source-over';
+   m.setTransform(density,0,0,density,-l*density,-t*density);
+   m.beginPath();m.lineCap=m.lineJoin='round';m.lineWidth=e.radius*2;
+   const first=e.points[0];if(!first)continue;
+   if(e.points.length===1){m.arc(...first,e.radius,0,2*Math.PI);m.fill()}
+   else{m.moveTo(...first);for(let i=1;i<e.points.length;i++)m.lineTo(...e.points[i]);m.stroke()}
+   dest.globalCompositeOperation='destination-out';dest.drawImage(mask,0,0);
+   m.resetTransform();m.globalCompositeOperation='source-in';
+   m.imageSmoothingEnabled=e.kind==='blur';m.imageSmoothingQuality='high';m.drawImage(reduced,0,0,W,H);
+   dest.globalCompositeOperation='lighter';dest.drawImage(mask,0,0);
+  }
+  entry={key,target,l,t,w:W/density,h:H/density,bytes:W*H*4};
+ }
+ while(effectRasters.size&&(effectRasterBytes+entry.bytes>12*1024*1024||effectRasters.size>=24)){
+  const [old,value]=effectRasters.entries().next().value;effectRasters.delete(old);effectRasterBytes-=value.bytes;
+ }
+ effectRasters.set(mark,entry);effectRasterBytes+=entry.bytes;
+ ctx.drawImage(entry.target,entry.l,entry.t,entry.w,entry.h);
+}
+function paintContent(g,b,im,marks,extra=null,replace=null){
  const images=im?.layers instanceof Map?im:null;
  if(images)im=images.base;
- g.clearRect(0,0,b.w,b.h);
- if(!b.imageHidden)withCuts(g,b.imageCuts,c=>{
-  c.fillStyle='#fff';c.fillRect(0,0,b.w,b.h);
-  if(im)c.drawImage(im,0,0,b.w,b.h);
+ if(im&&!b.imageHidden)withCuts(g,b.imageCuts,c=>{
+  const base=b.baseEffectPreview;
+  if(base)drawPhoto(c,im,[0,0,b.w,b.h],base.photoEdit,base.photoEffects,null,base.livePhotoEffect);
+  else c.drawImage(im,0,0,b.w,b.h);
  });
  const draw=(ctx,m)=>{
-  if(m.kind==='group'){withCuts(ctx,m.cuts,c=>{for(const child of m.members)mark(c,child)});return}
+  if(m.kind==='group'){withCuts(ctx,m.cuts,c=>drawInkEffects(c,m,b,d=>{for(const child of m.members)mark(d,child)}));return}
   if(m.kind==='image'){
    const image=images?.layers.get(m.asset);
    if(!image)return;
-   const [[x,y],[r,t]]=m.points;
-   withCuts(ctx,m.cuts,c=>c.drawImage(image,x*b.w,y*b.h,(r-x)*b.w,(t-y)*b.h));
+   withCuts(ctx,m.cuts,c=>drawPhoto(c,image,photoRect(m,b.w,b.h,true),m.photoEdit,m.photoEffects,null,m.livePhotoEffect));
    return;
   }
-  withCuts(ctx,m.cuts,c=>drawMark(c,m,b.w,b.h));
+  withCuts(ctx,m.cuts,c=>drawInkEffects(c,m,b,d=>drawMark(d,m,b.w,b.h)));
  };
  const mark=(ctx,m)=>{
   if(!m.transform){draw(ctx,m);return}
   ctx.save();ctx.transform(...m.transform);
   try{draw(ctx,m)}finally{ctx.restore()}
  };
- for(const m of b.marks){
+ for(const m of marks){
   if(m===replace){if(extra)mark(g,extra);extra=null}else mark(g,m);
  }
  if(extra)mark(g,extra);
+}
+// Repaint a small device-pixel rectangle without allocating a full-size mask per frame.
+export function createPatchPainter(){
+ const patches=new WeakMap();
+ return function repaint(g,board,images,bounds,query){
+  const t=g.getTransform(),{width,height}=g.canvas;
+  const [x,y,r,b]=bounds;
+  const l=Math.max(0,Math.floor(x*t.a+t.e)-3),top=Math.max(0,Math.floor(y*t.d+t.f)-3);
+  const right=Math.min(width,Math.ceil(r*t.a+t.e)+3),bottom=Math.min(height,Math.ceil(b*t.d+t.f)+3);
+  const w=right-l,h=bottom-top;
+  if(!(w>0&&h>0))return;
+  let patch=patches.get(g.canvas);
+  if(!patch){patch=rasterSurface();patches.set(g.canvas,patch)}
+  // Reuse a small backing buffer across nearby samples rather than resizing it every frame.
+  const bucket=n=>Math.min(4096,Math.max(n,Math.ceil(n/32)*32));
+  if(patch.width!==bucket(w))patch.width=bucket(w);
+  if(patch.height!==bucket(h))patch.height=bucket(h);
+  const c=patch.getContext('2d');
+  c.resetTransform();c.clearRect(0,0,patch.width,patch.height);
+  c.setTransform(t.a,0,0,t.d,t.e-l,t.f-top);
+  const region=[(l-t.e)/t.a,(top-t.f)/t.d,(right-t.e)/t.a,(bottom-t.f)/t.d];
+  const source=region[0]>=board.w||region[2]<=0||region[1]>=board.h||region[3]<=0?{...board,imageHidden:true}:board;
+  paintContent(c,source,images,query(region,Math.min(t.a,t.d)));
+  g.save();g.resetTransform();g.clearRect(l,top,w,h);g.drawImage(patch,0,0,w,h,l,top,w,h);g.restore();
+ }
+}
+// Keep exact draw order while caching the largest unchanged contiguous runs.
+export function createPreviewPainter(budget=24*1024*1024){
+ const slots=new Map();let bytes=0;
+ function release(entry){entry.layer.width=entry.layer.height=0;bytes-=entry.bytes}
+ function clear(){for(const entries of slots.values())for(const entry of entries)release(entry);slots.clear()}
+ function paintPreview(g,b,images,extra,replace,stable,baseStable,seedStatic=false){
+  const {width,height}=g.canvas,layerBytes=width*height*4;
+  if(!stable||!layerBytes||layerBytes>budget){paint(g,b,images,extra,replace);return}
+  const runs=[];let run=null;
+  const add=(mark,fixed)=>{
+   if(!run||run.fixed!==fixed){run={fixed,marks:[],base:false};runs.push(run)}
+   if(mark)run.marks.push(mark);
+  };
+  if(!b.imageHidden&&images?.base){add(null,baseStable);run.base=true}
+  let pending=extra;
+  for(const mark of b.marks){
+   if(mark===replace){if(pending)add(pending,false);pending=null}
+   else add(mark,stable.has(mark));
+  }
+  if(pending)add(pending,false);
+  const cached=new Set(runs.filter(r=>r.fixed&&(r.base||r.marks.length>=12||r.marks.some(m=>m.kind==='image'||m.kind==='group')))
+   .sort((u,v)=>(v.base*32+v.marks.length)-(u.base*32+u.marks.length))
+   .slice(0,Math.min(2,Math.floor(budget/layerBytes))));
+  if(!cached.size){paint(g,b,images,extra,replace);return}
+  const t=g.getTransform(),key=[width,height,b.w,b.h,t.a,t.b,t.c,t.d,t.e,t.f].join('/');
+  const base=b.imageCuts;
+  const equal=(entry,r)=>entry.key===key&&entry.base===r.base&&(!r.base||entry.image===images?.base&&entry.cuts===base)
+   &&entry.images===stable&&entry.marks.length===r.marks.length&&entry.marks.every((m,i)=>m===r.marks[i]);
+  const prior=slots.get(g.canvas)||[],used=[];
+  const hits=new Map();
+  for(const r of cached){const found=prior.find(entry=>equal(entry,r));if(found)hits.set(r,found)}
+  const keep=new Set(hits.values());
+  for(const entry of prior)if(!keep.has(entry))release(entry);
+  slots.delete(g.canvas);
+  const trim=need=>{
+   for(const [surface,entries] of slots){
+    if(bytes+need<=budget)break;
+    for(const entry of entries)release(entry);slots.delete(surface);
+   }
+  };
+  // Copy the already-rendered base before clearing when a fresh stroke is simply appended.
+  const seed=seedStatic&&runs.length===2&&cached.has(runs[0])&&!hits.has(runs[0])?runs[0]:null;
+  let seeded=null;
+  if(seed){
+   trim(layerBytes);
+   if(bytes+layerBytes<=budget){
+    seeded=document.createElement('canvas');seeded.width=width;seeded.height=height;
+    seeded.getContext('2d').drawImage(g.canvas,0,0);
+   }
+  }
+  g.clearRect(0,0,b.w,b.h);
+  for(const r of runs){
+   const board=r.base?b:{...b,imageHidden:true};
+   if(!cached.has(r)){paintContent(g,board,images,r.marks);continue}
+   let entry=hits.get(r);
+   if(!entry){
+    trim(layerBytes);
+    if(bytes+layerBytes>budget){paintContent(g,board,images,r.marks);continue}
+    const seededLayer=r===seed?seeded:null;
+    const layer=seededLayer??document.createElement('canvas');
+    if(!seededLayer){
+     layer.width=width;layer.height=height;
+     const ctx=layer.getContext('2d');ctx.setTransform(t);
+     paintContent(ctx,board,images,r.marks);
+    }
+    entry={layer,bytes:layerBytes,key,base:r.base,image:images?.base,cuts:base,marks:r.marks,images:stable};
+    bytes+=layerBytes;
+   }
+   used.push(entry);
+   g.save();g.resetTransform();g.drawImage(entry.layer,0,0);g.restore();
+  }
+  slots.set(g.canvas,used);
+ }
+ return {paint:paintPreview,clear};
 }
 export function textMetrics(g,b,m){
  g.save();g.font=textFontStyle(m,b.w,b.h);g.textBaseline='top';
  const t=g.measureText(m.text);g.restore();return t;
 }
-export function contentBounds(g,b,extra=null,replace=null){
- let x=0,y=0,right=b.w,bottom=b.h;
+export function contentBounds(g,b,extra=null,replace=null,includeCanvas=true){
+ let x=includeCanvas?0:Infinity,y=x,right=includeCanvas?b.w:-Infinity,bottom=includeCanvas?b.h:-Infinity;
  function measure(m,parent){
   const own=m?.transform;
   const matrix=parent&&own?composeTransforms(parent,own):parent??own;
@@ -516,7 +719,7 @@ export function contentBounds(g,b,extra=null,replace=null){
   if(!m?.points?.[0]?.every(Number.isFinite))return;
   const [u,v]=m.points[0],px=u*b.w,py=v*b.h;
   if(m.kind==='image'){
-   includeRect([px,py,m.points[1][0]*b.w,m.points[1][1]*b.h]);
+   includeRect(photoRect(m,b.w,b.h));
    return;
   }
   if(m.kind!=='text'){
@@ -537,7 +740,66 @@ export function contentBounds(g,b,extra=null,replace=null){
  for(const m of b.marks)if(m!==replace)measure(m);
  measure(extra);return {x,y,w:right-x,h:bottom-y};
 }
-export function paintExpanded(c,b,im,a,extra=null,replace=null,density=1){
+
+export function scenePaintBounds(g,b,mark){
+ if(mark.kind==='group'){
+  const boxes=mark.members.map(child=>scenePaintBounds(g,b,child));
+  if(!boxes.length||boxes.some(box=>!box))return null;
+  const union=boxes.reduce((a,z)=>[Math.min(a[0],z[0]),Math.min(a[1],z[1]),Math.max(a[2],z[2]),Math.max(a[3],z[3])]);
+  return transformRect(mark.transform,union);
+ }
+ const a=contentBounds(g,{w:b.w,h:b.h,marks:[]},mark,null,false);
+ if(!Number.isFinite(a.x+a.y+a.w+a.h))return null;
+ const pad=(mark.kind==='image'?0:Math.max(4,markStrokeWidth(mark,b.w,b.h)*(mark.kind==='pen'?3:1)))*Math.max(1,...(mark.transform?.slice(0,4).map(Math.abs)??[]));
+ return [a.x-pad,a.y-pad,a.x+a.w+pad,a.y+a.h+pad];
+}
+export function createViewportPainter(budget=12*1024*1024){
+ const tile=384,bleed=2,grid=1024,rasterSize=tile+bleed*2,bytes=rasterSize*rasterSize*4;
+ const tiles=new Map();
+ let indexed=null;
+ function release(c){c.width=c.height=0}
+ function clear(){for(const {canvas} of tiles.values())release(canvas);tiles.clear();indexed=null;fallback.clear()}
+ const fallback=createSceneIndex();
+ function prepare(g,b,images){
+  fallback.sync(b.marks,mark=>scenePaintBounds(g,b,mark));
+  indexed={board:b,images};
+ }
+ function render(g,b,images,a,dirty,scene=null){
+  if(budget<bytes||!(a.w>0&&a.h>0)){paint(g,b,images);return}
+  if(indexed&&indexed.board!==b)clear();
+  if(!scene&&(dirty||indexed?.board!==b||indexed.images!==images))prepare(g,b,images);
+  if(scene)indexed={board:b,images};
+  const density=Math.min(1,g.canvas.width/a.w,g.canvas.height/a.h),power=Math.ceil(Math.log2(density));
+  if(!Number.isFinite(power)){paint(g,b,images);return}
+  const scale=2**power,size=tile/scale,gutter=bleed/scale;
+  const x0=Math.floor(a.x/size),x1=Math.ceil((a.x+a.w)/size),y0=Math.floor(a.y/size),y1=Math.ceil((a.y+a.h)/size);
+  if((x1-x0)*(y1-y0)>36||!Number.isSafeInteger(x0)||!Number.isSafeInteger(y0)||!Number.isSafeInteger(x1)||!Number.isSafeInteger(y1)){paint(g,b,images);return}
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+   const wx=x*size,wy=y*size,bounds=[wx-gutter,wy-gutter,wx+size+gutter,wy+size+gutter];
+   const index=scene??fallback,key=power+':'+x+':'+y;
+   const base=!b.imageHidden&&rectsOverlap(bounds,[0,0,b.w,b.h])?images?.base:null;
+   const cuts=base?b.imageCuts:null;
+   let entry=tiles.get(key);tiles.delete(key);
+   if(entry&&!dirty&&Number.isFinite(index.revision)&&entry.index===index&&entry.revision===index.revision&&entry.images===images&&entry.base===base&&entry.cuts===cuts){
+    tiles.set(key,entry);g.drawImage(entry.canvas,bleed,bleed,tile,tile,wx,wy,size,size);continue;
+   }
+   const marks=index.query(bounds).map(e=>e.mark);
+   if(!marks.length&&!base){if(entry)release(entry.canvas);continue;}
+   if(entry&&(entry.images!==images||entry.base!==base||entry.cuts!==cuts||entry.marks.length!==marks.length||!entry.marks.every((m,i)=>m===marks[i]))){release(entry.canvas);entry=null}
+   if(!entry){
+    while((tiles.size+1)*bytes>budget){const oldest=tiles.keys().next().value;release(tiles.get(oldest).canvas);tiles.delete(oldest)}
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=rasterSize;
+    const ctx=canvas.getContext('2d');ctx.setTransform(scale,0,0,scale,-bounds[0]*scale,-bounds[1]*scale);
+    paintContent(ctx,base?b:{...b,imageHidden:true},images,marks);
+    entry={canvas,base,cuts,images,marks};
+   }
+   entry.index=index;entry.revision=index.revision;
+   tiles.set(key,entry);g.drawImage(entry.canvas,bleed,bleed,tile,tile,wx,wy,size,size);
+  }
+ }
+ return {render,clear};
+}
+export function paintExpanded(c,b,im,a,extra=null,replace=null,density=1,render=paint){
  const scale=Math.min(density,4096/Math.max(a.w,a.h));
  const w=Math.max(1,Math.ceil(a.w*scale)),h=Math.max(1,Math.ceil(a.h*scale));
  if(c.width!==w)c.width=w;
@@ -545,7 +807,7 @@ export function paintExpanded(c,b,im,a,extra=null,replace=null,density=1){
  const g=c.getContext('2d');
  g.setTransform(w/a.w,0,0,h/a.h,-a.x*w/a.w,-a.y*h/a.h);
  g.clearRect(a.x,a.y,a.w,a.h);
- paint(g,b,im,extra,replace);
+ render(g,b,im,extra,replace);
 }
 export async function loadBoardImages(b,assets){
  const data=typeof assets==='string'?assets:assets?.[b.asset];
@@ -557,8 +819,36 @@ export async function loadBoardImages(b,assets){
  return {base,layers:new Map(layers)};
 }
 export async function renderSnapshot(b,data,maxSide=4096){
- const c=document.createElement('canvas'),im=await loadBoardImages(b,data);
+ const c=rasterSurface(),im=await loadBoardImages(b,data);
  const bounds=contentBounds(c.getContext('2d'),b);
  const density=Math.min(1,maxSide/Math.max(bounds.w,bounds.h));
  paintExpanded(c,b,im,bounds,null,null,density);return c;
+}
+export function renderPngInWorker(board,assets,area=null,{maxSide=4096,signal}={}){
+ if(signal?.aborted||typeof Worker!=='function'||typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function')return Promise.resolve(null);
+ return new Promise(resolve=>{
+  let worker,timer,settled=false;
+  const abort=()=>done(null);
+  const done=blob=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);worker?.terminate();resolve(blob??null)};
+  signal?.addEventListener('abort',abort,{once:true});
+  try{
+   worker=new Worker(import.meta.url,{type:'module'});
+   worker.onmessage=({data})=>done(data.blob);
+   worker.onerror=()=>done(null);worker.onmessageerror=()=>done(null);
+   timer=setTimeout(()=>done(null),15000);
+   const keys=new Set([board.asset,...[...leafMarks(board.marks)].filter(m=>m.kind==='image').map(m=>m.asset)]);
+   const used=Object.fromEntries([...keys].filter(key=>typeof key==='string'&&Object.hasOwn(assets??{},key)).map(key=>[key,assets[key]]));
+   worker.postMessage({type:'board-png',board,assets:used,area,maxSide});
+  }catch{done(null)}
+ });
+}
+if(typeof DedicatedWorkerGlobalScope!=='undefined'&&globalThis instanceof DedicatedWorkerGlobalScope){
+ addEventListener('message',async({data})=>{
+  if(data.type!=='board-png')return;
+  try{
+   const {board,assets,area,maxSide}=data,c=area?new OffscreenCanvas(1,1):await renderSnapshot(board,assets,maxSide);
+   if(area)paintExpanded(c,board,await loadBoardImages(board,assets),area);
+   postMessage({blob:await c.convertToBlob({type:'image/png'})});
+  }catch(error){postMessage({blob:null,error:String(error)})}
+ });
 }

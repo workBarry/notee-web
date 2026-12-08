@@ -1,7 +1,7 @@
 const BASE=new URL(self.registration.scope);
 const PREFIX='notee-pages:'+BASE.pathname+':';
-const CACHE=PREFIX+'v128';
-const SHELL=['./','style.css','app.js','storage.js','canvas-renderer.js','versions.js','icon.svg','manifest.webmanifest']
+const CACHE=PREFIX+'v155';
+const SHELL=["./","index.html","style.css","app.js","ui.bundle.js","storage.js","canvas-renderer.js","canvas-geometry.js","scene-index.js","canvas-input.js","photo-pixels.js","photo-editor.js","versions.js","backup.js","icon.svg","manifest.webmanifest","release.json"]
  .map(path=>new URL(path,BASE).href);
 
 self.addEventListener('install',event=>{
