@@ -1600,11 +1600,14 @@ function endCanvasPinchPointer(e){
 document.addEventListener('pointerup',endCanvasPinchPointer,true);
 document.addEventListener('pointercancel',endCanvasPinchPointer,true);
 window.addEventListener('blur',()=>{canvasTouches.clear();canvasPinch=null;pinchClaimed=false;selectionBeforePinch=null});
-function preventNativeCanvasPinch(e){
- if(e.cancelable&&(pinchClaimed||e.targetTouches.length>1))e.preventDefault();
+function preventPagePinch(e){
+ if(e.cancelable&&(pinchClaimed||e.touches.length>1))e.preventDefault();
 }
-drawingStage.addEventListener('touchstart',preventNativeCanvasPinch,{passive:false});
-drawingStage.addEventListener('touchmove',preventNativeCanvasPinch,{passive:false});
+document.addEventListener('touchstart',preventPagePinch,{passive:false,capture:true});
+document.addEventListener('touchmove',preventPagePinch,{passive:false,capture:true});
+// WebKit also reports native magnification as a gesture event.
+for(const type of ['gesturestart','gesturechange'])
+ document.addEventListener(type,e=>{if(e.cancelable)e.preventDefault()},{passive:false,capture:true});
 function markRect(b,m){
  if(m.kind==='group')return rectUnion(m.members.map(child=>elementBounds(b,child)).filter(Boolean));
  if(m.kind==='image')return m.points.flatMap(([x,y])=>[x*b.w,y*b.h]);
