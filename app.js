@@ -235,8 +235,14 @@ function setMode(next){
  const drawing=next==='pen'||next==='arrow'||next==='erase'||next==='shape';
  const manipulating=interactionTools.has(next);
  if(viewGesture){clearTimeout(viewGesture.hold);viewGesture=null;strokeBounds=null;paintEditor()}
- if(['multi','select'].includes(next)){elementFocus=null;selectedMarks=null}
- if(!manipulating||next==='pan')selectedMarks=null;
+ const browsing=next==='pan'||next==='view';
+ if(browsing||['multi','select'].includes(next)){elementFocus=null;selectedMarks=null}
+ if(!manipulating)selectedMarks=null;
+ if(browsing){
+  selectedText=null;dragText=null;selectionBeforePinch=null;
+  for(const row of $('textObjects').querySelectorAll('[data-selected=true]'))row.dataset.selected='false';
+  positionTextSelection();
+ }
  refreshShapeTool();refreshViewTool(next);refreshPenTool();refreshEraserTool();
  drawingStage.classList.toggle('canvas-gestures',manipulating||drawing||next==='text');
  drawingStage.classList.toggle('canvas-fixed',next==='view');
@@ -3008,8 +3014,6 @@ canvas.addEventListener('keydown',e=>{
  if(textToolActive()&&!inlineText&&(e.key==='Enter'||e.key===' ')){e.preventDefault();startInlineText([.5,.5])}
 });
 document.addEventListener('pointerdown',e=>{
- const inScope=e.target.closest('.board-viewport,#canvasElementList,.selected-element-list,#textObjectList,.tools,.canvas-zoom,#addPhoto,#dialog,#editSteps,#combineElements');
- if(!inScope&&e.isPrimary&&e.button===0){clearElement();if(selectedMarks){selectedMarks=null;syncGroupList();positionViewBox()}}
  textTap=textSurface(e)&&e.isPrimary&&e.button===0&&!spacePan&&textToolActive()?
   {id:e.pointerId,x:e.clientX,y:e.clientY,board:active(),anchor:point(e)}:null;
  if(textTap){
@@ -3022,11 +3026,6 @@ document.addEventListener('pointerdown',e=>{
  // Touching a non-focusable area (or the canvas drag handle) need not blur an input.
  if(row&&!row.contains(e.target))focused.blur();
  if(inlineText&&!inlineText.panel.contains(e.target)&&!$('label').contains(e.target)&&!$('textObjectList').contains(e.target)&&!(formattingDraft&&dialog.contains(e.target)))finishInlineText(true);
- if(selectedText&&!inlineText&&!inScope){
-  selectedText=null;
-  for(const field of $('textObjects').querySelectorAll('[data-selected=true]'))field.dataset.selected='false';
-  positionTextSelection();
- }
 },true);
 if('ResizeObserver' in window){let priorWidth=0;new ResizeObserver(()=>{const w=drawingStage.clientWidth;if(w&&w!==priorWidth&&active()){priorWidth=w;paintEditor()}}).observe(drawingStage)}
 $('exportImage').onclick=async()=>{const b=active();if(!b)return;try{const c=await renderSnapshot(b,note.assets);c.toBlob(blob=>{if(blob)saveAs(blob,'NOTEE.png')},'image/png')}catch{toast('圖片匯出失敗')}};
