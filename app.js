@@ -1,6 +1,6 @@
 
 import {coverKey,describeNote,openStorage} from './storage.js';
-import {loadImage,makeThumbnail,markFont,markSize,paint,loadBoardImages,renderSnapshot,textMetrics,textFontOptions,isTextFont,textFontStyle,textDecoration,leafMarks,contentBounds,paintExpanded,shapeCatalog,isShape,markPaths,isPenBrush,markStrokeWidth,penBrushCatalog,paintPenSample} from './canvas-renderer.js';
+import {loadImage,makeThumbnail,markFont,markSize,paint,loadBoardImages,renderSnapshot,textMetrics,textFontOptions,isTextFont,textFontStyle,textDecoration,leafMarks,contentBounds,paintExpanded,shapeCatalog,isShape,markPaths,isPenBrush,markStrokeWidth,penBrushCatalog,paintPenSample,composeTransforms,transformPoint,untransformPoint,transformRect,reframeTransform} from './canvas-renderer.js';
 import {ensureGraph,createSnapshot,switchVersion,versionSavePlan,hasVersionChanges,deleteBranch,deleteVersion,setVersionLocked} from './versions.js';
 
 const $=id=>document.getElementById(id);
@@ -307,8 +307,9 @@ function originalLayer(b){
 }
 function rebaseLayer(m,source,target,dx,dy){
  const cuts=m.cuts?{cuts:m.cuts.map(c=>({...c,points:c.points.map(([x,y])=>[x+dx,y+dy])}))}:{};
- if(m.kind==='group')return {...m,...cuts,members:m.members.map(child=>rebaseLayer(child,source,target,dx,dy))};
- return {...m,
+ const space=reframeTransform(m.transform,1,dx,dy);
+ if(m.kind==='group')return {...m,...cuts,...space,members:m.members.map(child=>rebaseLayer(child,source,target,dx,dy))};
+ return {...m,...space,
   points:m.points.map(([x,y])=>[(x*source.w+dx)/target.w,(y*source.h+dy)/target.h]),
   ...cuts,
   ...(m.kind==='text'?{fontSize:markSize(m,source.w,source.h),locked:m.locked===true}:m.kind!=='image'?{drawWidth:markStrokeWidth(m,source.w,source.h)}:{})
@@ -669,6 +670,12 @@ function validTextFormat(m){
  return (m.fontFamily===undefined||isTextFont(m.fontFamily))&&textFlags.every(k=>m[k]===undefined||typeof m[k]==='boolean');
 }
 function validMark(m,assets,depth=0){
+ if(m?.transform!==undefined){
+  const t=m.transform;
+  if(!Array.isArray(t)||t.length!==6||!t.every(n=>Number.isFinite(n)&&Math.abs(n)<=Number.MAX_SAFE_INTEGER))return false;
+  const [a,b,c,d]=t;
+  if(Math.abs(a*a+b*b-1)>1e-6||Math.abs(c*c+d*d-1)>1e-6||Math.abs(a*c+b*d)>1e-6)return false;
+ }
  if(m?.kind==='group')return depth<maxGroupDepth&&validCuts(m.cuts)&&Array.isArray(m.members)&&m.members.length>=2&&m.members.every(child=>validMark(child,assets,depth+1));
  return validImageMark(m,assets)||(m&&validCuts(m.cuts)&&(m.drawWidth===undefined||(Number.isFinite(m.drawWidth)&&m.drawWidth>=1&&m.drawWidth<=64))&&(m.fontSize===undefined||(Number.isFinite(m.fontSize)&&m.fontSize>=1&&m.fontSize<=100))&&(m.texture===undefined||m.texture===2||(m.texture===3&&m.kind==='pen'&&m.brush==='paint-water'))&&validSpray(m)&&(m.brush===undefined||isPenBrush(m.brush))&&(m.width===undefined||(Number.isFinite(m.width)&&m.width>=1&&m.width<=64))&&['pen','arrow','text','shape'].includes(m.kind)&&(m.kind!=='shape'||(isShape(m.shape)&&m.points?.length===2))&&/^#[0-9a-f]{6}$/i.test(m.color)&&(m.kind!=='text'||typeof m.text==='string'&&validTextFormat(m))&&Array.isArray(m.points)&&m.points.length>0&&m.points.length<=5000&&m.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isFinite(x)&&Math.abs(x)<=Number.MAX_SAFE_INTEGER)));
 }
@@ -1109,7 +1116,7 @@ function paintEditor(b=active()){
  let visible=g?{...b,
   imageCuts:g.image&&g.style==='brush'?[...(b.imageCuts||[]),g.cut]:b.imageCuts,
   imageHidden:b.imageHidden||(g.image&&g.style==='object'),
-  marks:b.marks.flatMap((m,i)=>!g.indices.has(i)?[m]:g.style==='brush'?[{...m,cuts:[...(m.cuts||[]),g.cut]}]:[])
+  marks:b.marks.flatMap((m,i)=>!g.indices.has(i)?[m]:g.style==='brush'?[{...m,cuts:[...(m.cuts||[]),cutInMarkSpace(m,g.cut)]}]:[])
  }:b;
  let images=boardImage;
  const resizing=canvasPinch?.board===b&&canvasPinch.tool===mode?canvasPinch.preview:null;
@@ -1157,8 +1164,8 @@ function textIndexAt(b,[x,y]){
  const hitX=5/Math.max(1,canvas.clientWidth),hitY=4/Math.max(1,canvas.clientHeight);
  for(let i=b.marks.length-1;i>=0;i--){
   const mark=b.marks[i];if(mark.kind!=='text')continue;
-  const a=textBox(mark,b);
-  if(x>=a.x-hitX&&x<=a.x+a.w+hitX&&y>=a.y-hitY&&y<=a.y+a.h+hitY)return i;
+  const a=textBox(mark,b),[lx,ly]=untransformPoint(mark.transform,[x*b.w,y*b.h]);
+  if(lx/b.w>=a.x-hitX&&lx/b.w<=a.x+a.w+hitX&&ly/b.h>=a.y-hitY&&ly/b.h<=a.y+a.h+hitY)return i;
  }
  return -1;
 }
@@ -1170,9 +1177,9 @@ function revealTextRow(i){
  $('textObjects').querySelector('.text-object-chip[data-mark-index="'+i+'"]')?.closest('.text-object-item')?.scrollIntoView({block:'nearest',inline:'nearest'});
 }
 function positionMarkBox(o,b,mark,r,s){
- const a=textBox(mark,b);
- const w=Math.max(24,a.w*r.width+10),h=Math.max(24,a.h*r.height+10);
- const x=a.x*r.width-5,y=a.y*r.height-5;
+ const [l,t,right,bottom]=markRect(b,mark);
+ const w=Math.max(24,(right-l)*r.width/b.w+10),h=Math.max(24,(bottom-t)*r.height/b.h+10);
+ const x=l*r.width/b.w-5,y=t*r.height/b.h-5;
  o.style.left=(r.left-s.left+x)+'px';o.style.top=(r.top-s.top+y)+'px';
  o.style.width=w+'px';o.style.height=h+'px';
 }
@@ -1197,7 +1204,7 @@ function positionTextSelection(){
  if(!mark||!showTargets){o.hidden=true;return}
  o.classList.toggle('is-locked',mark.locked===true);
  o.setAttribute('aria-label',mark.locked===true?'圖片文字已鎖定，按 Enter 定位':'選取的圖片文字，可拖曳；按 Enter 定位');
- positionMarkBox(o,b,dragText?.preview||objectDraft?.preview||mark,r,s);
+ positionMarkBox(o,b,dragText?.preview||objectDraft?.preview||canvasPinch?.preview?.get(mark)||mark,r,s);
  o.hidden=false;
 }
 const closedLockIcon='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4 M12 15v2"/></svg>';
@@ -1496,7 +1503,7 @@ boardWorld.onpointerdown=e=>{
     const [l,t,right,bottom]=markRect(b,m);
     return {photo:m.kind==='image',protected:m.locked===true||(m.kind==='image'?b.imageLocked!==false:b.textLocked!==false),rect:[l*r.width/b.w,t*r.height/b.h,right*r.width/b.w,bottom*r.height/b.h]};
    }
-   return {protected:m.locked===true,paths:markPaths(m,b.w,b.h).map(p=>p.map(([x,y])=>[x*r.width/b.w,y*r.height/b.h])),
+   return {protected:m.locked===true,paths:markPaths(m,b.w,b.h).map(p=>p.map(p=>transformPoint(m.transform,p)).map(([x,y])=>[x*r.width/b.w,y*r.height/b.h])),
     width:markStrokeWidth(m,b.w,b.h)*r.width/b.w};
   });
   eraseGesture={board:b,indices:new Set(),last:null,r,targets,style:eraseStyle,brush:eraseSize/2,
@@ -1543,7 +1550,7 @@ boardWorld.onpointerup=e=>{
   eraseGesture=null;strokeBounds=null;
   const changes=Array.from(indices).sort((a,b)=>a-b).map(index=>{
    const before=board.marks[index];
-   return {index,before,after:style==='brush'?{...before,cuts:[...(before.cuts||[]),cut]}:null};
+   return {index,before,after:style==='brush'?{...before,cuts:[...(before.cuts||[]),cutInMarkSpace(before,cut)]}:null};
   });
   if((changes.length||image)&&board===b){
    for(const {index,before,after} of changes.slice().reverse()){
@@ -1580,7 +1587,7 @@ const canvasTouches=new Map();
 let canvasPinch=null,pinchClaimed=false,selectionBeforePinch=null;
 function pinchGeometry(){
  const [a,b]=canvasTouches.values();
- return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+ return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),angle:Math.atan2(b.y-a.y,b.x-a.x)};
 }
 document.addEventListener('pointerdown',e=>{
  if(e.pointerType!=='touch'||!drawingStage.contains(e.target)||dialog.open||!active()||mode==='view')return;
@@ -1601,10 +1608,7 @@ document.addEventListener('pointerdown',e=>{
   showTextObjects();refreshElementList();
  }
  const start=pinchGeometry(),anchor=viewPoint(b,canvasFrame(b),{clientX:start.x,clientY:start.y});
- const focus=mode==='move'?currentElement(b):null;
- const items=focus&&!isElementLocked(b,focus.mark)?[{mark:focus.mark,index:focus.mark?b.marks.indexOf(focus.mark):-1}]:
-  ['multi','select'].includes(mode)?groupElements(b):[];
- const bounds=rectUnion(items.map(({mark})=>elementBounds(b,mark)).filter(Boolean));
+ const items=transformEntries(b),bounds=selectionBounds(b,items);
  enterFreePan(b);
  if(camera)canvasPinch={board:b,tool:mode,start,anchor,zoom:zoomFactor,items,pointers:new Set(canvasTouches.keys()),
   pivot:inRect(anchor,bounds,8/boardScale(b))?[(bounds[0]+bounds[2])/2,(bounds[1]+bounds[3])/2]:null};
@@ -1618,13 +1622,19 @@ document.addEventListener('pointermove',e=>{
  if(!g||active()!==g.board||!camera||mode!==g.tool)return;
  const p=pinchGeometry(),r=boardWorld.getBoundingClientRect();
  if(g.pivot){
-  const spread=Math.abs(p.distance-g.start.distance),translation=Math.hypot(p.x-g.start.x,p.y-g.start.y);
-  if(!g.intent&&Math.max(spread,translation)<7)return;
-  g.intent??=spread>=translation?'resize':'pan';
+  const angle=Math.atan2(Math.sin(p.angle-g.start.angle),Math.cos(p.angle-g.start.angle));
+  const twist=Math.abs(angle)*g.start.distance/2,spread=Math.abs(p.distance-g.start.distance),translation=Math.hypot(p.x-g.start.x,p.y-g.start.y);
+  if(!g.intent&&Math.max(spread,translation,twist)<7)return;
+  g.intent??=Math.max(spread,twist)>=translation?'resize':'pan';
   if(g.intent==='resize'){
    const factor=Math.max(.1,Math.min(10,p.distance/g.start.distance));
-   g.preview=new Map(g.items.map(({mark})=>[mark,scaleSelectedMark(g.board,mark??originalLayer(g.board),g.pivot,factor)]));
-   g.factor=factor;schedulePan();return;
+   const rotate=Math.abs(angle)>.008?pivotTransform(g.pivot,angle):null;
+   g.preview=new Map(g.items.map(({mark})=>{
+    const item=mark??originalLayer(g.board);
+    const scaled=Math.abs(factor-1)>.005?scaleSelectedMark(g.board,item,g.pivot,factor):item;
+    return [mark,rotate?withElementTransform(scaled,rotate):scaled];
+   }));
+   g.changed=!!rotate||Math.abs(factor-1)>.005;schedulePan();return;
   }
  }
  zoomFactor=Math.min(5,Math.max(1e-10,g.zoom*(g.intent==='pan'?1:p.distance/g.start.distance)));
@@ -1640,7 +1650,7 @@ function endCanvasPinchPointer(e){
   if(g&&!g.pointers.has(e.pointerId))return;
   canvasPinch=null;
   if(g?.preview){
-   if(e.type==='pointerup'&&mode===g.tool&&active()===g.board&&Math.abs(g.factor-1)>.005)commitPinchResize(g);
+   if(e.type==='pointerup'&&mode===g.tool&&active()===g.board&&g.changed)commitPinchResize(g);
    else paintEditor();
   }
  }
@@ -1655,12 +1665,34 @@ window.addEventListener('blur',()=>{
 });
 function scaleSelectedMark(b,m,[cx,cy],factor){
  const scaled=(x,y)=>[cx+(x-cx)*factor,cy+(y-cy)*factor];
- const cuts=m.cuts?{cuts:m.cuts.map(c=>({...c,radius:c.radius*factor,points:c.points.map(([x,y])=>scaled(x,y))}))}:{};
- if(m.kind==='group')return {...m,...cuts,members:m.members.map(child=>scaleSelectedMark(b,child,[cx,cy],factor))};
+ const cuts=m.cuts?{cuts:m.cuts.map(c=>({...c,radius:Math.min(100000,c.radius*factor),points:c.points.map(([x,y])=>scaled(x,y))}))}:{};
+ const space=reframeTransform(m.transform,factor,cx*(1-factor),cy*(1-factor));
+ if(m.kind==='group')return {...m,...cuts,...space,members:m.members.map(child=>scaleSelectedMark(b,child,[cx,cy],factor))};
  const points=m.points.map(([x,y])=>{const [u,v]=scaled(x*b.w,y*b.h);return [u/b.w,v/b.h]});
  const size=m.kind==='text'?{fontSize:Math.max(1,Math.min(100,markSize(m,b.w,b.h)*factor))}:
   m.kind==='image'?{}:{drawWidth:Math.max(1,Math.min(64,markStrokeWidth(m,b.w,b.h)*factor))};
- return {...m,...cuts,...size,points};
+ return {...m,...cuts,...space,...size,points};
+}
+function transformEntries(b){
+ if(!b)return [];
+ if(['multi','select'].includes(mode))return groupElements(b);
+ const focus=currentElement(b);
+ return focus&&mode!=='view'&&mode!=='pan'&&!isElementLocked(b,focus.mark)?
+  [{mark:focus.mark,index:focus.mark?b.marks.indexOf(focus.mark):-1}]:[];
+}
+const selectionBounds=(b,items)=>rectUnion(items.map(({mark})=>elementBounds(b,mark)).filter(Boolean));
+function pivotTransform([x,y],angle=0,mirror=false){
+ const c=Math.cos(angle),s=Math.sin(angle),a=mirror?-c:c,b=mirror?-s:s;
+ return [a,b,-s,c,x-a*x+s*y,y-b*x-c*y];
+}
+function withElementTransform(m,transform){
+ return {...m,transform:m.transform?composeTransforms(transform,m.transform):transform};
+}
+function transformSelection(angle,mirror=false){
+ const b=active(),items=transformEntries(b),r=selectionBounds(b,items);
+ if(!r)return;
+ const transform=pivotTransform([(r[0]+r[2])/2,(r[1]+r[3])/2],angle,mirror);
+ commitPinchResize({board:b,items,preview:new Map(items.map(({mark})=>[mark,withElementTransform(mark??originalLayer(b),transform)]))});
 }
 function commitPinchResize(g){
  const b=g.board,base=g.preview.get(null);
@@ -1694,7 +1726,8 @@ document.addEventListener('touchmove',preventPagePinch,{passive:false,capture:tr
 // WebKit also reports native magnification as a gesture event.
 for(const type of ['gesturestart','gesturechange'])
  document.addEventListener(type,e=>{if(e.cancelable)e.preventDefault()},{passive:false,capture:true});
-function markRect(b,m){
+function markRect(b,m){return transformRect(m.transform,localMarkRect(b,m))}
+function localMarkRect(b,m){
  if(m.kind==='group')return rectUnion(m.members.map(child=>elementBounds(b,child)).filter(Boolean));
  if(m.kind==='image')return m.points.flatMap(([x,y])=>[x*b.w,y*b.h]);
  if(m.kind==='text'){
@@ -1730,7 +1763,6 @@ function elementBounds(b,mark){
  const p=markStrokeWidth(mark,b.w,b.h)/2;
  return [rect[0]-p,rect[1]-p,rect[2]+p,rect[3]+p];
 }
-function viewRect(b){return rectUnion(groupElements(b).map(({mark})=>elementBounds(b,mark)).filter(Boolean))}
 function toggleGroupElement(b,entry,fromList=false){
  if(!entry){selectedMarks=null;uncheckedGroup=null;syncGroupList();positionViewBox();return}
  if(!fromList&&isElementLocked(b,entry.mark)){toast('此元素已鎖定');return}
@@ -1798,20 +1830,21 @@ function pickElementsAt(b,start,pad){
  const hits=[];
  for(let i=b.marks.length-1;i>=0;i--){
   const m=b.marks[i];
+  const local=untransformPoint(m.transform,start);
   if(['text','image','group'].includes(m.kind)){
-   if(inRect(start,markRect(b,m),pad))hits.push({mark:m,index:i});
+   if(inRect(local,localMarkRect(b,m),pad))hits.push({mark:m,index:i});
   }else{
    const radius=pad+markStrokeWidth(m,b.w,b.h)/2;
    const near=(a,z)=>{
     const dx=z[0]-a[0],dy=z[1]-a[1],d=dx*dx+dy*dy;
-    const t=d?Math.max(0,Math.min(1,((start[0]-a[0])*dx+(start[1]-a[1])*dy)/d)):0;
-    return Math.hypot(start[0]-a[0]-dx*t,start[1]-a[1]-dy*t)<=radius;
+    const t=d?Math.max(0,Math.min(1,((local[0]-a[0])*dx+(local[1]-a[1])*dy)/d)):0;
+    return Math.hypot(local[0]-a[0]-dx*t,local[1]-a[1]-dy*t)<=radius;
    };
    if(markPaths(m,b.w,b.h).some(p=>{
     if(!p.length)return false;
     if(near(p[0],p[0])||p.slice(1).some((z,j)=>near(p[j],z)))return true;
     if(m.kind!=='shape'||p.length<4||p[0][0]!==p.at(-1)[0]||p[0][1]!==p.at(-1)[1])return false;
-    const [x,y]=start;
+    const [x,y]=local;
     let inside=false;
     for(let j=1;j<p.length;j++){
      const [ax,ay]=p[j-1],[bx,by]=p[j];
@@ -1835,7 +1868,14 @@ const groupList=el('div',undefined,'selected-element-list');
 groupList.hidden=true;groupList.setAttribute('role','group');groupList.setAttribute('aria-label','已選取元素清單');
 elementList.after(groupList);
 const combineButton=btn('合併',combineSelectedElements,'quiet combine-elements');
-combineButton.id='combineElements';combineButton.hidden=true;groupList.before(combineButton);
+combineButton.id='combineElements';combineButton.hidden=true;
+const selectionActions=el('div',undefined,'selection-actions');
+selectionActions.hidden=true;
+const mirrorSelection=btn('左右鏡像',()=>transformSelection(0,true),'quiet');
+mirrorSelection.id='mirrorSelection';
+const rotateSelection=btn('旋轉 90°',()=>transformSelection(Math.PI/2),'quiet');
+rotateSelection.id='rotateSelection';
+selectionActions.append(combineButton,rotateSelection,mirrorSelection);groupList.before(selectionActions);
 function syncGroupList(){
  pruneElementPreviews();
  const b=active(),inGroup=b&&['multi','select'].includes(mode),checked=inGroup?checkedGroupEntries(b):[];
@@ -2036,6 +2076,9 @@ function refreshElementList(){
 }
 function positionViewBox(){
  const b=active(),g=viewGesture;
+ const hasSelection=transformEntries(b).length>0;
+ selectionActions.hidden=!hasSelection;
+ fullscreenMirror.hidden=!appFullscreen||!hasSelection;
  const preview=canvasPinch?.board===b&&canvasPinch.tool===mode?canvasPinch.preview:null;
  groupOutlines.replaceChildren();
  if(b&&['multi','select'].includes(mode)){
@@ -2095,7 +2138,8 @@ function startViewGesture(b,e,forcePan=false){
   viewGesture={type:'move',board:b,r,start,indices:new Set(scoped.mark?[b.marks.indexOf(scoped.mark)]:[]),base:!scoped.mark,delta:null};
   return;
  }
- const selection=mode==='select'&&inRect(start,viewRect(b),pad)?selectedMarks:null;
+ const selection=mode==='select'&&selectedMarks?.board===b&&pickElementsAt(b,start,pad).some(({index,mark})=>
+  !isElementLocked(b,mark)&&(index<0?selectedMarks.base:selectedMarks.indices.has(index)))?selectedMarks:null;
  if(selection&&(selection.base||selection.indices.size)){
   freezeFit(b);strokeBounds=boardBounds;
   viewGesture={type:'move',board:b,r,start,indices:selection.indices,base:selection.base,marquee:true,pad,delta:null};
@@ -2232,6 +2276,9 @@ function finishCanvasTransfer(e){
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&canvasTransfer){e.preventDefault();cancelCanvasTransfer()}
 });
+function cutInMarkSpace(mark,cut){
+ return mark.transform?{...cut,points:cut.points.map(p=>untransformPoint(mark.transform,p))}:cut;
+}
 function eraseAt(e){
  const g=eraseGesture;if(!g||g.board!==active()||(g.style==='object'&&(g.image||g.photo)))return;
  const point=[e.clientX-g.r.left,e.clientY-g.r.top],start=g.last||point;
@@ -2386,7 +2433,11 @@ const boardMenuTool=$('boardMenu'),boardMenuName=el('span',undefined,'current-bo
 boardMenuTool.innerHTML=toolIcon('M3 8h14v13H3z M7 5V3h14v13h-2 M4 18l4-4 3 3 3-3 2 2 M7 11h.01');
 boardMenuTool.append(boardMenuName);
 boardMenuTool.setAttribute('aria-haspopup','dialog');
-zoomTools.append(photoTool,boardMenuTool,$('editSteps'),zoomOut,zoomReadout,zoomIn,zoomFit,fullscreenButton);drawingStage.before(zoomTools);
+const fullscreenMirror=btn('',()=>transformSelection(0,true),'icon-button quiet');
+fullscreenMirror.id='fullscreenMirror';fullscreenMirror.hidden=true;fullscreenMirror.title='左右鏡像';
+fullscreenMirror.setAttribute('aria-label','左右鏡像');
+fullscreenMirror.innerHTML=toolIcon('M12 3v18M9 6l-6 12h6zM15 6l6 12h-6z');
+zoomTools.append(photoTool,boardMenuTool,$('editSteps'),zoomOut,zoomReadout,zoomIn,fullscreenMirror,zoomFit,fullscreenButton);drawingStage.before(zoomTools);
 const fullscreenBars=[];
 function makeFullscreenBarMovable(bar,key,name){
  const storageKey='notee-fullscreen-bar-'+key;

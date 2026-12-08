@@ -446,6 +446,29 @@ function withCuts(g,cuts,draw){
  c.globalCompositeOperation='source-over';
  g.save();g.resetTransform();g.drawImage(layer,0,0);g.restore();
 }
+// Canvas-space 2D transforms use the same coefficient order as CanvasRenderingContext2D.
+export function composeTransforms([a,b,c,d,e,f],[g,h,i,j,k,l]){
+ return [a*g+c*h,b*g+d*h,a*i+c*j,b*i+d*j,a*k+c*l+e,b*k+d*l+f];
+}
+export function transformPoint(m,[x,y]){
+ if(!m)return [x,y];
+ const [a,b,c,d,e,f]=m;return [a*x+c*y+e,b*x+d*y+f];
+}
+export function untransformPoint(m,[x,y]){
+ if(!m)return [x,y];
+ const [a,b,c,d,e,f]=m,det=a*d-b*c;
+ return [(d*(x-e)-c*(y-f))/det,(-b*(x-e)+a*(y-f))/det];
+}
+export function transformRect(m,rect){
+ if(!m||!rect)return rect;
+ const [l,t,r,b]=rect,p=[[l,t],[r,t],[r,b],[l,b]].map(x=>transformPoint(m,x));
+ return [Math.min(...p.map(x=>x[0])),Math.min(...p.map(x=>x[1])),Math.max(...p.map(x=>x[0])),Math.max(...p.map(x=>x[1]))];
+}
+export function reframeTransform(m,k,x,y){
+ if(!m)return {};
+ const [a,b,c,d,e,f]=m;
+ return {transform:[a,b,c,d,k*e+x-a*x-c*y,k*f+y-b*x-d*y]};
+}
 export function* leafMarks(marks){for(const m of marks)if(m.kind==='group')yield* leafMarks(m.members);else yield m}
 export function paint(g,b,im,extra,replace=null){
  const images=im?.layers instanceof Map?im:null;
@@ -455,7 +478,7 @@ export function paint(g,b,im,extra,replace=null){
   c.fillStyle='#fff';c.fillRect(0,0,b.w,b.h);
   if(im)c.drawImage(im,0,0,b.w,b.h);
  });
- const mark=(ctx,m)=>{
+ const draw=(ctx,m)=>{
   if(m.kind==='group'){withCuts(ctx,m.cuts,c=>{for(const child of m.members)mark(c,child)});return}
   if(m.kind==='image'){
    const image=images?.layers.get(m.asset);
@@ -465,6 +488,11 @@ export function paint(g,b,im,extra,replace=null){
    return;
   }
   withCuts(ctx,m.cuts,c=>drawMark(c,m,b.w,b.h));
+ };
+ const mark=(ctx,m)=>{
+  if(!m.transform){draw(ctx,m);return}
+  ctx.save();ctx.transform(...m.transform);
+  try{draw(ctx,m)}finally{ctx.restore()}
  };
  for(const m of b.marks){
   if(m===replace){if(extra)mark(g,extra);extra=null}else mark(g,m);
@@ -477,30 +505,34 @@ export function textMetrics(g,b,m){
 }
 export function contentBounds(g,b,extra=null,replace=null){
  let x=0,y=0,right=b.w,bottom=b.h;
- function measure(m){
-  if(m?.kind==='group'){m.members.forEach(measure);return}
+ function measure(m,parent){
+  const own=m?.transform;
+  const matrix=parent&&own?composeTransforms(parent,own):parent??own;
+  if(m?.kind==='group'){m.members.forEach(child=>measure(child,matrix));return}
+  const includeRect=rect=>{
+   const [l,t,r,b]=transformRect(matrix,rect);
+   x=Math.min(x,Math.floor(l));y=Math.min(y,Math.floor(t));right=Math.max(right,Math.ceil(r));bottom=Math.max(bottom,Math.ceil(b));
+  };
   if(!m?.points?.[0]?.every(Number.isFinite))return;
   const [u,v]=m.points[0],px=u*b.w,py=v*b.h;
   if(m.kind==='image'){
-   x=Math.min(x,Math.floor(px));y=Math.min(y,Math.floor(py));
-   right=Math.max(right,Math.ceil(m.points[1][0]*b.w));bottom=Math.max(bottom,Math.ceil(m.points[1][1]*b.h));
+   includeRect([px,py,m.points[1][0]*b.w,m.points[1][1]*b.h]);
    return;
   }
   if(m.kind!=='text'){
    const width=markStrokeWidth(m,b.w,b.h),r=width*(m.kind==='pen'&&m.brush==='square'?Math.SQRT1_2:.5);
    const include=(xx,yy)=>{
     if(!Number.isFinite(xx+yy))return;
-    x=Math.min(x,Math.floor(xx-r));y=Math.min(y,Math.floor(yy-r));
-    right=Math.max(right,Math.ceil(xx+r));bottom=Math.max(bottom,Math.ceil(yy+r));
+    const [tx,ty]=transformPoint(matrix,[xx,yy]);
+    x=Math.min(x,Math.floor(tx-r));y=Math.min(y,Math.floor(ty-r));
+    right=Math.max(right,Math.ceil(tx+r));bottom=Math.max(bottom,Math.ceil(ty+r));
    };
    for(const p of markPaths(m,b.w,b.h))for(const [xx,yy] of p)include(xx,yy);
    return;
   }
   const t=textMetrics(g,b,m);
-  x=Math.min(x,Math.floor(px-Math.max(0,t.actualBoundingBoxLeft||0)));
-  y=Math.min(y,Math.floor(py-Math.max(0,t.actualBoundingBoxAscent||0)));
-  right=Math.max(right,Math.ceil(px+Math.max(t.width,t.actualBoundingBoxRight||0)));
-  bottom=Math.max(bottom,Math.ceil(py+Math.max(markSize(m,b.w,b.h)+(m.underline?2:0),t.actualBoundingBoxDescent||0)));
+  includeRect([px-Math.max(0,t.actualBoundingBoxLeft||0),py-Math.max(0,t.actualBoundingBoxAscent||0),
+   px+Math.max(t.width,t.actualBoundingBoxRight||0),py+Math.max(markSize(m,b.w,b.h)+(m.underline?2:0),t.actualBoundingBoxDescent||0)]);
  }
  for(const m of b.marks)if(m!==replace)measure(m);
  measure(extra);return {x,y,w:right-x,h:bottom-y};
