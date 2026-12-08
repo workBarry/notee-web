@@ -1883,8 +1883,7 @@ function actOnCheckedGroup(b,remove){
  toast(remove?'已刪除 '+targets.length+' 個元素'+(remaining.length?'，保留已鎖定元素':''):lock?'已鎖定勾選元素':'已解鎖勾選元素');
 }
 function colorEntries(b){
- const scope=mode==='move'?currentElement(b):null;
- const target=mode==='text'?pickedText():scope?.mark?.kind==='group'?scope.mark:null;
+ const target=mode==='text'?pickedText():currentElement(b)?.mark;
  const items=['multi','select'].includes(mode)?groupElements(b):target?[{mark:target,index:b.marks.indexOf(target)}]:[];
  return items.filter(({mark,index})=>index>=0&&movable(mark)&&[...leafMarks([mark])].some(m=>typeof m.color==='string'&&!m.locked));
 }
@@ -1909,7 +1908,9 @@ $('ink').addEventListener('change',e=>{
   if(elementFocus?.mark===before)elementFocus={board:b,mark:after};
  }
  step(note,{kind:'markChanges',board:b.id,changes,keepGroup:true});
- dirtySinceVersion=true;refreshElementList();paintEditor(b);save();
+ dirtySinceVersion=true;
+ if(pickedText())showTextObjects();
+ refreshElementList();paintEditor(b);save();
 });
 function groupDepth(m){return m.kind==='group'?1+m.members.reduce((max,child)=>Math.max(max,groupDepth(child)),0):0}
 function combineSelectedElements(){
