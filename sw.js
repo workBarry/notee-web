@@ -1,19 +1,29 @@
-const BASE=new URL(self.registration.scope);
-const PREFIX='notee-pages:'+BASE.pathname+':';
-const CACHE=PREFIX+'v158';
-const SHELL=["./","index.html","style.css","app.js","app.js?v=v158","ui.bundle.js","storage.js","canvas-renderer.js","canvas-geometry.js","scene-index.js","canvas-input.js","photo-pixels.js","photo-editor.js","versions.js","backup.js","icon.svg","manifest.webmanifest","release.json"]
- .map(path=>new URL(path,BASE).href);
 
-self.addEventListener('install',event=>{
- event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()));
-});
-self.addEventListener('activate',event=>{
- event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith(PREFIX)&&key!==CACHE)
-  .map(key=>caches.delete(key)))).then(()=>self.clients.claim()));
-});
-self.addEventListener('fetch',event=>{
- const request=event.request,url=new URL(request.url);
- if(request.method!=='GET'||url.origin!==BASE.origin||!url.pathname.startsWith(BASE.pathname))return;
- if(request.mode!=='navigate'&&!SHELL.includes(url.href))return;
- event.respondWith(fetch(request,request.mode==='navigate'?{cache:'no-cache'}:undefined).catch(()=>caches.open(CACHE).then(cache=>cache.match(request.mode==='navigate'?BASE.href:url.href))));
+const root=new URL(self.registration.scope);
+const cacheName='notee-release:'+root.pathname+':'+"v159-rc1";
+const exact=[["builds/v159-rc1/animation-panel.js","265cf6c2908567ebdc0adfa08a49aec232e3483a7c365bb32fcfce4d7086d45b"],["builds/v159-rc1/animation-timeline.js","13347727c36d6625b30f9b2ff585ce68f19a8297c1af8f7032cc755be2d1a99f"],["builds/v159-rc1/app.js","995dda0270f302fba5f91da3979d8a4851d91b65660628eb1a763e70cd592e04"],["builds/v159-rc1/backup.js","3b189be31997496738145c20ba7e88ca0872619119ecd73869707f2e9acc679d"],["builds/v159-rc1/board-presenter.js","0c6334cbd143f75c5eb583e32728fb5682d62ac548e6bfa080277af37cc2931c"],["builds/v159-rc1/canvas-geometry.js","a23ea3d087cb52109b4771d653f571eb8c903ad6a319b75af48e720daab525e9"],["builds/v159-rc1/canvas-input.js","3849ac9b3ce51624183baf0a042689a14bc1a4bb87dbfaeda2420d552547c90f"],["builds/v159-rc1/canvas-renderer.js","dd895864f241b130e99575c347ce65d824c5d58daef68e600707d7e42e5ca0c8"],["builds/v159-rc1/icon.svg","f8865b8c8570f619747115a7510b3708fa8f654e103f6a34a94d420e7f1eeca1"],["builds/v159-rc1/native-core/document-field-editor.mjs","1202759206c5aacde054f01d092bcc3b576bd3dc527ae1e0cb07d170af23fe9e"],["builds/v159-rc1/native-core/document-layer-projection.mjs","4611076a36691a76ad5941a5219b45fd2dda55fd4fd031be395b4b93c9dee31d"],["builds/v159-rc1/native-core/document-legacy-reader.mjs","f8a111be5294d6a1fcc1752a62e15690185aab9d2ac1843ceef146b614f32f04"],["builds/v159-rc1/native-core/document-migration-idb.mjs","0daca9918212c0c4ad813a8a3b766961321252519ee0bbf21437d6694a32f210"],["builds/v159-rc1/native-core/editor-layer-order.mjs","18759e1f7e64f94f79c562f7db5d738989dbfcf5054a90832e08e756fd97a4cd"],["builds/v159-rc1/native-core/editor-property-core.mjs","ef9d5a9c9bfc029594b3a045e90df97643859c1e56ff6958c3702f930cf6eb5b"],["builds/v159-rc1/native-core/editor-topology-edit.mjs","d0f88bb972c8a49995b3cf436a0b6233a128063581aca2e1fb2786158366cc80"],["builds/v159-rc1/native-core/gate-b-test-core.mjs","1d4e9767c2493676bc997031a8973b7527eb1c66b7c617b2340910ec902e18d6"],["builds/v159-rc1/native-core/topology.wasm","2dc6c656cdf9eeb9ff8c5cbc1097d4969347e2b8c50a5a4f83bab6a723fe19f4"],["builds/v159-rc1/native-core/v158-rc-writer.mjs","6229598f32984cbd18aa504b5a9f8157ab4e01000bdb0f182a4d1e6d6a554fed"],["builds/v159-rc1/native-core/version-core.mjs","7e70bca5ac5551b5a34654d2f5a276a719cbd0eb10a5feed448e95f21817a0a7"],["builds/v159-rc1/native-core/version-payload.mjs","3eed0fdae4d002193900dc88097a1813635b17e2fdd41d518ef3f8c58353b36e"],["builds/v159-rc1/native-core/version-recovery.mjs","383fcf206f4f00153061d57feab03b29c6b159d577807511dd47f69434a21a42"],["builds/v159-rc1/native-core/working-document.mjs","41dd2d1e6538a2ce866b921886884edc62988fd30abb3e76fc82256632cdf0d1"],["builds/v159-rc1/native-core/working-draft-codec.mjs","9066e7ce2921e27f186cbb4645d811ead4faa6d4c77fd98fdf738e239c2a0a8d"],["builds/v159-rc1/page-document.js","d70a104639a2094c310f4ec6cd72e71f56c1d887b82e04c7782f241286e47e2d"],["builds/v159-rc1/page-pdf-export.js","94bb8419364aba6f28764aa10d1ebf9cff41cacce4aef0ae3cc4dbd869588128"],["builds/v159-rc1/page-pdf-import.js","1643f8301e79761d10416f48594742a62390fd18159a56d2add186a49a05da9b"],["builds/v159-rc1/photo-editor.js","7951121a2d411efc3778f34161efa587d5731ae89366b05a1aaaa8ee7c8f9c55"],["builds/v159-rc1/photo-pixels.js","8607033fbcd7858221d86c2703d898fb8cc94f6f53a2defda0187b70a2fd9081"],["builds/v159-rc1/photo-tone-wasm.js","4e81321f1b17902152479103b2294c73c3c1be88895a12b1349e794b13abe043"],["builds/v159-rc1/photo-tone.wasm","3f11be06605de95a8eed6f1b7ed6e2463b439fbccf2bfeeb1a8ab7a0fdf6a26b"],["builds/v159-rc1/raster-brush-engine.js","59c124a9063cf51c8099442b1adbebb05c38e83ade65e68bf6cfce8b6734b3e0"],["builds/v159-rc1/scene-index.js","df13c55b4a9e7a226c12b0297d77a6c490dad4c70cbb7d7f08a37f281e05a4ce"],["builds/v159-rc1/storage.js","a9c3605fc4e0b630da226b0447eb03f4f9063071b840dbdf0778e1518f55dfc8"],["builds/v159-rc1/style.css","4224d8e5bd880d107d265c234649a55c877b9092bbca63cf783c400f3469e49b"],["builds/v159-rc1/text-layout-engine.js","c57ef7e4b8fb3247701e3847b91f53682a04cdc8d243fa102225c8ec7be71eed"],["builds/v159-rc1/ui.bundle.js","f2f0f7268f657e8de0486a15099af3075cd4cabf36cad728f29ce9a458893374"],["builds/v159-rc1/v158-format/backup.js","d60261b6e2fdbd3b70057eb81884151cc75e7ff8fb86dddeec3036792168dafd"],["builds/v159-rc1/v158-format/canvas-geometry.js","ca071c06c0cf4a7cf3bc8d272fbeb0bd531dfa33915cbce79ff28c7e8b42945c"],["builds/v159-rc1/v158-format/canvas-input.js","dd80bc1959f174bee5cf35eabb6dbb86b89551cc5e4737acc8f6107f70868c12"],["builds/v159-rc1/v158-format/canvas-renderer.js","b6017a4c66cf1b9ed1f6fb0a24c18f8e5a5adb4654231bbde3b5f809118944b0"],["builds/v159-rc1/v158-format/photo-editor.js","47bcfb9825f17eef62db1f81dc2a23387aa864079b7ed9f8944b0d971b8818d8"],["builds/v159-rc1/v158-format/photo-pixels.js","4d9df748f10df0c659a5a140b4f076dae578e42e92ece50700f3592461175ca6"],["builds/v159-rc1/v158-format/scene-index.js","434db917cdcef1b204112421f785afb3796bfef9c94313994943f1e27eafb0c4"],["builds/v159-rc1/v158-format/versions.js","c9600c9afb2c3644e23abab8f130669d9147f73448290d3ed01745b4c1b34c20"],["builds/v159-rc1/vector-path-engine.js","34508e068cacfe00177785b6a51508b925cf2789c5fc6f54c576d782983296ab"],["builds/v159-rc1/vector-shape-engine.js","bd66a68403d5505e3e034c0531b762d122aa612769ba8fac73c90543fdbb4a1e"],["builds/v159-rc1/versions.js","695dcc5fb2a903d26f496c04fd0f6222360be50ac50bb0329920db08fc0d2f4e"],["builds/v159-rc1/viewport-plan.js","b87a335ae6b0e982901a743c36630b75a157da6afd54dcc122a368822e3e83e3"],["icon.svg","f8865b8c8570f619747115a7510b3708fa8f654e103f6a34a94d420e7f1eeca1"],["index.html","d1fc22ec1062d84b76d30cc92070743ab541f5dacfaa9b1927250f520aa3f1d4"],["manifest.webmanifest","27b46d862171e798ba6db75ec212c57ed1767be055fc935f326303461a315ee4"],["release.json","dcf418c749b5a8536058269684688c8aa89f81a692fb6b1e066d9efba0657d33"]];
+const url=f=>new URL(f,root);
+const checks=new Map(exact.map(([f,h])=>[url(f).href,h]));
+const expected=async(response,checksum)=>response.ok&&Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('')===checksum;
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+ const c=await caches.open(cacheName);
+ try{for(const [file,checksum] of checks){
+  const response=await fetch(file,{cache:'no-store',redirect:'error'});
+  if(!await expected(response,checksum))throw Error('Invalid release asset');
+  await c.put(file,response);
+ }await self.skipWaiting()}catch(error){await caches.delete(cacheName);throw error}
+})()));
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch',e=>{
+ const q=e.request,u=new URL(q.url);
+ if(q.method!=='GET'||u.origin!==root.origin||!u.pathname.startsWith(root.pathname))return;
+ const relative=u.pathname.slice(root.pathname.length);
+ if(relative==='release.json')return; // update indicator uses live identity, never stale cache.
+ if(q.mode==='navigate'&&(relative===''||relative==='index.html')){
+  e.respondWith((async()=>{const cached=await (await caches.open(cacheName)).match(url('index.html'));
+   try{const latest=await fetch(q,{cache:'no-store'});return latest.ok?latest:cached??latest}catch{return cached??new Response('離線', {status:503})}})());
+ }else if(checks.has(u.href))e.respondWith((async()=>{
+  const c=await caches.open(cacheName),stored=await c.match(u.href);if(stored)return stored;
+  const live=await fetch(q);return (await expected(live,checks.get(u.href)))?live:new Response('Invalid release asset',{status:503});
+ })());
 });
