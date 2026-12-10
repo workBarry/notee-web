@@ -68,7 +68,7 @@ import {inRect,marqueeMatches,measurePinch,pinchGeometry,rectUnion,twoPointRect}
 
 import {coverKey,describeNote,openStorage} from './storage.js';
 import {renderNoteList,renderSelectionList,imageClipboard} from './ui.bundle.js';
-import {loadImage,makeThumbnail,markFont,markSize,paint,paintLocalPhotoMasks,loadBoardImages,renderSnapshot,renderPngInWorker,textMetrics,textFontOptions,isTextFont,textFontStyle,textDecoration,leafMarks,contentBounds,paintExpanded,setLiveInk,createPreviewPainter,createMaskMemoBudget,createExpandedPrefixPainter,createLayerPatchPainter,createViewportPainter,createPatchPainter,createErasedFootprints,scenePaintBounds,shapeCatalog,markPaths,pathIsClosed,supportsShapeFill,isInsidePaths,isPenBrush,markStrokeWidth,penBrushCatalog,paintPenSample,composeTransforms,transformPoint,untransformPoint,transformRect,reframeTransform} from './canvas-renderer.js';
+import {loadImage,makeThumbnail,markFont,markSize,paint,paintLocalPhotoMasks,loadBoardImages,renderSnapshot,renderPngInWorker,textMetrics,textInkBounds,textFontOptions,isTextFont,textFontStyle,textDecoration,leafMarks,contentBounds,paintExpanded,setLiveInk,createPreviewPainter,createMaskMemoBudget,createExpandedPrefixPainter,createLayerPatchPainter,createViewportPainter,createPatchPainter,createErasedFootprints,scenePaintBounds,shapeCatalog,markPaths,pathIsClosed,supportsShapeFill,isInsidePaths,isPenBrush,markStrokeWidth,penBrushCatalog,paintPenSample,composeTransforms,transformPoint,untransformPoint,transformRect,reframeTransform} from './canvas-renderer.js';
 import {ensureGraph,createSnapshot,switchVersion,versionSavePlan,hasVersionChanges,deleteBranch,deleteVersion,setVersionLocked} from './versions.js';
 
 const $=id=>document.getElementById(id);
@@ -1550,10 +1550,16 @@ function revealTextRow(i){
  positionTextSelection();
  $('textObjects').querySelector('.text-object-chip[data-mark-index="'+i+'"]')?.closest('.text-object-item')?.scrollIntoView({block:'nearest',inline:'nearest'});
 }
-function positionMarkBox(o,b,mark,r,s){
+function positionMarkBox(o,b,mark,r,s,tight=false){
  const [l,t,right,bottom]=markRect(b,mark);
- const w=Math.max(24,(right-l)*r.width/b.w+10),h=Math.max(24,(bottom-t)*r.height/b.h+10);
- const x=l*r.width/b.w-5,y=t*r.height/b.h-5;
+ const iw=(right-l)*r.width/b.w,ih=(bottom-t)*r.height/b.h;
+ const pad=tight?0:5,min=tight?1:24;
+ const w=Math.max(min,iw+pad*2),h=Math.max(min,ih+pad*2);
+ const x=l*r.width/b.w-(w-iw)/2,y=t*r.height/b.h-(h-ih)/2;
+ if(tight){
+  o.style.setProperty("--text-hit-x",Math.max(5,(24-w)/2)+"px");
+  o.style.setProperty("--text-hit-y",Math.max(5,(24-h)/2)+"px");
+ }
  o.style.left=(r.left-s.left+x)+'px';o.style.top=(r.top-s.top+y)+'px';
  o.style.width=w+'px';o.style.height=h+'px';
 }
@@ -1580,7 +1586,7 @@ function positionTextSelection(){
  if(!mark){o.hidden=true;return}
  o.classList.toggle('is-locked',mark.locked===true);
  o.setAttribute('aria-label',mark.locked===true?'圖片文字已鎖定，按 Enter 定位':'選取的圖片文字，可拖曳；按 Enter 定位');
- positionMarkBox(o,b,dragText?.preview||objectDraft?.preview||selectionPreview(b)?.get(mark)||mark,r,s);
+ positionMarkBox(o,b,dragText?.preview||objectDraft?.preview||selectionPreview(b)?.get(mark)||mark,r,s,true);
  o.hidden=false;
 }
 const closedLockIcon='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4 M12 15v2"/></svg>';
@@ -2483,9 +2489,7 @@ function markRect(b,m){return transformRect(m.transform,localMarkRect(b,m))}
 function localMarkRect(b,m){
  if(m.kind==='group')return rectUnion(m.members.map(child=>elementBounds(b,child)).filter(Boolean));
  if(m.kind==='image')return photoRect(m,b.w,b.h);
- if(m.kind==='text'){
-  const {x,y,w,h}=textBox(m,b);return [x*b.w,y*b.h,(x+w)*b.w,(y+h)*b.h];
- }
+ if(m.kind==='text')return textInkBounds(ctx,b,m);
  let l=Infinity,t=Infinity,r=-Infinity,bt=-Infinity;
  for(const p of markPaths(m,b.w,b.h))for(const [x,y] of p){l=Math.min(l,x);t=Math.min(t,y);r=Math.max(r,x);bt=Math.max(bt,y)}
  return l===Infinity?null:[l,t,r,bt];
@@ -2833,10 +2837,11 @@ function pickElementsAt(b,start,pad){
  if(showsOriginal(b)&&inRect(start,[0,0,b.w,b.h]))hits.push({mark:null,index:-1});
  return hits;
 }
-const elementNames={pen:'筆畫',arrow:'箭頭',text:'文字',shape:'圖形',group:'合併元素'};
+const elementNames={pen:'筆畫',arrow:'箭頭',text:'文字',shape:'圖形',group:'群組'};
 const shapeNames=new Map(shapeCatalog.map(({id,label})=>[id,label]));
 function pickLabel(b,mark){
  if(!mark)return photoDisplayName(b.name);
+ if(mark.kind==='group')return mark.name?.trim()||elementNames.group;
  if(mark.kind==='image')return photoDisplayName(mark.name);
  if(mark.kind==='text')return mark.name||mark.text||elementNames.text;
  return mark.kind==='shape'?shapeNames.get(mark.shape)||'圖形':elementNames[mark.kind];
@@ -2844,11 +2849,22 @@ function pickLabel(b,mark){
 const groupList=el('div',undefined,'selected-element-list');
 groupList.hidden=true;groupList.setAttribute('role','group');groupList.setAttribute('aria-label','已選取元素清單');
 elementList.after(groupList);
-const combineButton=btn('合併',combineSelectedElements,'quiet combine-elements');
-combineButton.id='combineElements';combineButton.hidden=true;
+function groupToolbarButton(id,label,action,path){
+ const button=btn('',action,'icon-button group-tool');
+ button.id=id;
+ button.title=label;
+ button.setAttribute('aria-label',label);
+ button.innerHTML=toolIcon(path);
+ button.hidden=true;
+ return button;
+}
+const combineButton=groupToolbarButton('combineElements','\u5efa\u7acb\u7fa4\u7d44',combineSelectedElements,'M4 4h16v16H4z M8 12h8m-4-4v8');
+const ungroupButton=groupToolbarButton('ungroupElements','\u53d6\u6d88\u7fa4\u7d44',ungroupSelection,'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5 M8 12h8');
+inkMenu.after(combineButton,ungroupButton);
+const joinGroupButton=btn('\u52a0\u5165\u7fa4\u7d44',showJoinGroup,'quiet');joinGroupButton.id='joinGroup';joinGroupButton.hidden=true;
 const selectionActions=el('div',undefined,'selection-actions');
 selectionActions.hidden=true;
-selectionActions.append(combineButton);groupList.before(selectionActions);
+selectionActions.append(joinGroupButton);groupList.before(selectionActions);
 function syncGroupList(){
  pruneElementPreviews();
  const b=active(),inGroup=b&&['multi','select'].includes(mode),checked=inGroup?checkedGroupEntries(b):[];
@@ -2860,7 +2876,7 @@ function syncGroupList(){
  }
  items.sort((a,b)=>b.index-a.index);
  groupList.hidden=!items.length;
- combineButton.hidden=groupElements(b).length<2||!inGroup;
+ updateGroupActions(b);
  inkMenu.setAttribute('aria-label',colorEntries(b).length?'選取元素顏色':'筆色');
  const y=groupList.scrollTop,allLocked=checked.every(({mark})=>isElementLocked(b,mark));
  renderSelectionList(groupList,items.map(entry=>{
@@ -2923,6 +2939,101 @@ $('ink').addEventListener('change',e=>{
  refreshElementList();paintEditor(b);save();
 });
 function groupDepth(m){return m.kind==='group'?1+m.members.reduce((max,child)=>Math.max(max,groupDepth(child)),0):0}
+
+const groupMatrix=[1,0,0,1,0,0];
+function inverseGroupMatrix(value){
+ const [a,b,c,d,e,f]=value,det=a*d-b*c;
+ if(!Number.isFinite(det)||Math.abs(det)<1e-10)return null;
+ const inverse=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det];
+ return inverse.every(Number.isFinite)?inverse:null;
+}
+function inGroupCoordinates(mark,matrix){
+ if(!matrix)return mark;
+ const transform=composeTransforms(matrix,mark.transform??groupMatrix);
+ return {...mark,transform};
+}
+function editableGroup(mark){
+ return mark?.kind==='group'&&!mark.locked&&mark.members.length>0&&
+  !mark.cuts?.length&&!mark.inkEffects?.length&&(!mark.transform||!!inverseGroupMatrix(mark.transform));
+}
+const groupModes=()=>['multi','select'].includes(mode);
+function groupActionItems(b){
+ if(!b)return [];
+ if(groupModes())return groupElements(b);
+ const entry=mode==='move'?currentElement(b):null;
+ return entry&&!isElementLocked(b,entry.mark)?[{mark:entry.mark,index:entry.mark?b.marks.indexOf(entry.mark):-1}]:[];
+}
+function joinGroupTargets(b,items){
+ if(!items.length)return [];
+ return b.marks.filter(target=>editableGroup(target)&&
+  items.some(item=>item.mark!==target)&&
+  items.every(item=>item.mark===target||!item.mark||groupDepth(item.mark)<maxGroupDepth));
+}
+function updateGroupActions(b){
+ const items=groupActionItems(b);
+ combineButton.hidden=!groupModes()||items.length<2;
+ const candidate=items.length===1?items[0].mark:null;
+ ungroupButton.hidden=candidate?.kind!=='group';
+ ungroupButton.disabled=!editableGroup(candidate);
+ ungroupButton.title=ungroupButton.disabled?'\u6709\u7fa4\u7d44\u7279\u6548\u6216\u906e\u7f69\u6642\uff0c\u4e0d\u80fd\u5728\u4fdd\u6301\u5916\u89c0\u7684\u60c5\u6cc1\u4e0b\u53d6\u6d88\u7fa4\u7d44':ungroupButton.getAttribute('aria-label');
+ joinGroupButton.hidden=!joinGroupTargets(b,items).length;
+ selectionActions.hidden=joinGroupButton.hidden;
+}
+function commitGroupMarks(b,next,{promoteBase=false}={}){
+ const dest={...b,asset:promoteBase?null:b.asset,marks:next};gateBBoardTransition(b,dest);
+ changeBoards(note,()=>{
+  if(promoteBase){b.canvasTitle??=boardTitle(b);b.asset=null;delete b._coreBaseLayerId;delete b.imageHidden;delete b.imageCuts;delete b.imageObjectLocked}
+  b.marks=dest.marks;
+ },{topologyBoard:b.id});
+}
+function ungroupSelection(){
+ const b=active(),items=groupActionItems(b);
+ if(items.length!==1||!editableGroup(items[0].mark))return;
+ gateBBoardTransition(b,b);
+ const {mark,index}=items[0],children=mark.members.map(child=>inGroupCoordinates(child,mark.transform));
+ const next=b.marks.slice();next.splice(index,1,...children);
+ elementFocus=null;
+ commitGroupMarks(b,next);
+ if(groupModes())selectedMarks={board:b,indices:new Set(children.map((_,i)=>index+i))};
+ else if(children.length===1)selectElement(b,b.marks[index]);
+ if(mode==='move')syncPickList();else refreshElementList();
+ positionViewBox();
+}
+function showJoinGroup(){
+ const b=active(),owner=note;
+ const available=joinGroupTargets(b,groupActionItems(b));
+ if(!available.length)return;
+ const list=el('div',undefined,'layer-order-list');
+ for(const target of available){
+  const name=pickLabel(b,target);
+  const row=btn('',()=>{
+   if(note!==owner||active()!==b)return;
+   const items=groupActionItems(b);
+   if(!joinGroupTargets(b,items).includes(target))return;
+   gateBBoardTransition(b,b);
+   const index=b.marks.indexOf(target),inverse=target.transform?inverseGroupMatrix(target.transform):null;
+   const sources=items.filter(({mark})=>mark!==target).sort((a,z)=>a.index-z.index);
+   const inTarget=({mark})=>inGroupCoordinates(mark??gateBImplicitPhoto(b),inverse);
+   const under=sources.filter(entry=>entry.index<index).map(inTarget);
+   const over=sources.filter(entry=>entry.index>index).map(inTarget);
+   const removed=new Set(sources.map(({mark})=>mark));
+   const joined={...target,members:[...under,...target.members,...over]};
+   const next=b.marks.filter(mark=>!removed.has(mark)).map(mark=>mark===target?joined:mark);
+   const selected=next.indexOf(joined);
+   dismissDialog();
+   elementFocus=null;
+   commitGroupMarks(b,next,{promoteBase:sources.some(entry=>entry.index<0)});
+   if(groupModes())selectedMarks={board:b,indices:new Set([selected])};
+   else selectElement(b,b.marks[selected]);
+   if(mode==='move')syncPickList();else refreshElementList();
+   positionViewBox();
+  },'canvas-element-row');
+  row.dataset.joinGroupIndex=String(b.marks.indexOf(target));
+  row.append(listPreview(b,target),el('span',name+' '+(b.marks.indexOf(target)+1),'element-name'));
+  list.append(row);
+ }
+ popBrowse('\u52a0\u5165\u7fa4\u7d44',list);
+}
 function combineSelectedElements(){
  const b=active(),owner=note,items=groupElements(b).slice().reverse();
  if(items.length<2)return;
@@ -3106,7 +3217,6 @@ function positionViewBox(){
  imageTool.setAttribute('aria-label',selectedPhoto(b)?'編輯選取圖片':'畫布圖片');
  imageTool.title=imageTool.getAttribute('aria-label');
  const items=transformEntries(b),preview=selectionPreview(b);
- selectionActions.hidden=!['multi','select'].includes(mode)||items.length<2;
  positionTransformHandles(b,items,preview,g);
  groupOutlines.replaceChildren();
  if(b&&['multi','select'].includes(mode)){
@@ -3116,7 +3226,8 @@ function positionViewBox(){
    const m=preview?.get(mark)??mark;
    const r=preview?.has(mark)?elementBounds(b,m):visibleElementBounds(b,m);if(!r)continue;
    const [x,y,right,bottom]=r,node=el('div',undefined,'canvas-group-outline');
-   Object.assign(node.style,{left:ox+(x+delta[0])*s-3+'px',top:oy+(y+delta[1])*s-3+'px',width:(right-x)*s+6+'px',height:(bottom-y)*s+6+'px'});
+   const pad=m?.kind==="text"?0:3;
+   Object.assign(node.style,{left:ox+(x+delta[0])*s-pad+"px",top:oy+(y+delta[1])*s-pad+"px",width:Math.max(1,(right-x)*s+2*pad)+"px",height:Math.max(1,(bottom-y)*s+2*pad)+"px"});
    groupOutlines.append(node);
   }
  }
@@ -3124,7 +3235,7 @@ function positionViewBox(){
  const layer=resized?elementBounds(b,resized):mode==='text'&&focus?.mark?.kind==='text'?null:focusedElementRect(b);
  const rect=g?.type==='box'&&g.board===b?twoPointRect(g.start,g.last):layer;
  if(!rect||(!layer&&!['move','select'].includes(mode))){viewBox.hidden=true;return}
- const s=boardScale(b),pad=g?.type==='box'?0:4,delta=g?.type==='move'&&g.delta?g.delta:[0,0];
+ const s=boardScale(b),pad=g?.type==='box'||focus?.mark?.kind==='text'?0:4,delta=g?.type==='move'&&g.delta?g.delta:[0,0];
  const [x,y,right,bottom]=rect;
  viewBox.style.left=((camera?(x+delta[0]-camera.x)*s:parseFloat(canvas.style.left)+(x+delta[0])*s)-pad)+'px';
  viewBox.style.top=((camera?(y+delta[1]-camera.y)*s:parseFloat(canvas.style.top)+(y+delta[1])*s)-pad)+'px';

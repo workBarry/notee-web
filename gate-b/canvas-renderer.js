@@ -820,6 +820,20 @@ export function textMetrics(g,b,m){
  g.save();g.font=textFontStyle(m,b.w,b.h);g.textBaseline='top';
  const t=g.measureText(m.text);g.restore();return t;
 }
+
+export function textInkBounds(g,b,m){
+ const [u,v]=m.points[0],x=u*b.w,y=v*b.h,size=markSize(m,b.w,b.h);
+ const t=textMetrics(g,b,m);
+ const ink=[t.actualBoundingBoxLeft,t.actualBoundingBoxAscent,t.actualBoundingBoxRight,t.actualBoundingBoxDescent];
+ let [l,top,r,bottom]=ink.every(Number.isFinite)&&ink[0]+ink[2]>0&&ink[1]+ink[3]>0
+  ?[x-ink[0],y-ink[1],x+ink[2],y+ink[3]]
+  :[x,y,x+Math.max(1,t.width),y+size];
+ for(const line of [m.underline&&.94,m.strike&&.51])if(line){
+  l=Math.min(l,x);top=Math.min(top,y+size*line);
+  r=Math.max(r,x+t.width);bottom=Math.max(bottom,y+size*line+Math.max(1,size/16));
+ }
+ return [l,top,r,bottom];
+}
 export function contentBounds(g,b,extra=null,replace=null,includeCanvas=true){
  let x=includeCanvas?0:Infinity,y=x,right=includeCanvas?b.w:-Infinity,bottom=includeCanvas?b.h:-Infinity;
  function measure(m,parent){

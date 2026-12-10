@@ -160,7 +160,8 @@ main:has(#editor:not([hidden])) .mast{display:none}.top{min-height:44px;margin:9
 .board-world .selection-scale:is(:hover,:active,.is-scaling)::before{background:#e6ede2}
 .board-world .selection-scale svg{position:relative;grid-area:1/1}
 .selection-actions{display:flex;flex-wrap:wrap;gap:6px;margin-block:8px}
-.selection-actions .combine-elements{margin:0}
+#editor .tools:has(>.group-tool:not([hidden]))>.icon-button{flex:0 1 44px;min-width:0}
+.tools>.group-tool:not([hidden]):not(.group-tool:not([hidden])~.group-tool){margin-inline-start:auto}
 .tools #arrow>svg{width:21px;height:21px}
 .shape-palette{display:grid;gap:12px;padding:4px 0}
 .shape-fill-toggle{display:grid;grid-template-columns:1fr 1fr;gap:6px}
@@ -383,6 +384,7 @@ html.app-fullscreen,html.app-fullscreen body{overflow:hidden}
 .canvas-text-target.is-locked{cursor:pointer;touch-action:pan-y pinch-zoom}
 #selectedCanvasText{z-index:2}
 .text-selection{position:absolute;z-index:1;display:block;padding:0;min-height:0;cursor:move;touch-action:none;background:transparent;border:1px dashed #527660;border-radius:5px}
+.text-selection::after{content:"";position:absolute;inset:calc(-1 * var(--text-hit-y,5px)) calc(-1 * var(--text-hit-x,5px));background:transparent}
 .text-selection:hover,.text-selection:active{background:transparent}
 .version-graph{position:relative}.version-graph .historyList{display:block;margin:0;padding-left:var(--graph-width)}
 .version-graph .history-card{height:64px;min-height:64px;grid-template-columns:40px minmax(0,1fr) auto;gap:7px}
