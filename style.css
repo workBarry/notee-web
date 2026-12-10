@@ -155,7 +155,8 @@ main:has(#editor:not([hidden])) .mast{display:none}.top{min-height:44px;margin:9
 .selection-handle svg{width:16px;height:16px;pointer-events:none}
 .board-world .selection-rotate{cursor:grab}.board-world .selection-rotate.is-rotating{cursor:grabbing}
 .selection-actions{display:flex;flex-wrap:wrap;gap:6px;margin-block:8px}
-.selection-actions .combine-elements{margin:0}
+#editor .tools:has(>.group-tool:not([hidden]))>.icon-button{flex:0 1 44px;min-width:0}
+.tools>.group-tool:not([hidden]):not(.group-tool:not([hidden])~.group-tool){margin-inline-start:auto}
 .tools #arrow>svg{width:21px;height:21px}
 .shape-palette{display:grid;gap:12px;padding:4px 0}
 .shape-fill-toggle{display:grid;grid-template-columns:1fr 1fr;gap:6px}
