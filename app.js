@@ -4103,13 +4103,14 @@ function showTrash(){
 if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('./sw.js',import.meta.url)).catch(()=>{});
 try{db=await openStorage(()=>{$('notes').textContent='請關閉其他 NOTEE 分頁，這裡會接著更新。'});for(const card of await db.summaries())cards.set(card.id,card);list()}catch{$('notes').textContent='本機儲存無法開啟，請使用一般瀏覽模式。'}
 
-let devVersion='v157',checkingUpdate=false,waitingToReload=false;
+const devVersion='v158';let checkingUpdate=false,waitingToReload=false,availableVersion=null;
 const applyUpdate=()=>{finishInlineText();if(objectDraft)document.activeElement?.blur();
  if(waitingToReload)return;
  waitingToReload=true;
  const saved=note?save(note):null;
- if(saved)saved.then(()=>location.reload(),()=>{waitingToReload=false});
- else location.reload();
+ const reload=()=>{const url=new URL(location.href);if(availableVersion)url.searchParams.set('v',availableVersion);location.replace(url.href);};
+ if(saved)saved.then(reload,()=>{waitingToReload=false});
+ else reload();
 };
 const watchApp=async()=>{
  if(document.hidden||checkingUpdate||waitingToReload||!navigator.onLine)return;
@@ -4118,14 +4119,14 @@ const watchApp=async()=>{
   const r=await fetch(new URL('./release.json',import.meta.url),{cache:'no-store'});
   if(!r.ok)return;
   const next=(await r.json()).version;
-  if(!next)return;
-  if(devVersion&&devVersion!==next){
-   if(!note&&!dialog.open)applyUpdate();
-   else if(!$('updateApp')){
+  if(typeof next!=='string'||!/^v[1-9][0-9]{0,8}$/.test(next))return;
+  availableVersion=Number(next.slice(1))>Number(devVersion.slice(1))?next:null;
+  if(availableVersion){
+   if(!$('updateApp')){
     const button=btn('更新畫面',applyUpdate,'quiet');
     button.id='updateApp';if(note)document.querySelector('#editor .top').after(button);else $('settings').before(button);
    }
-  }else devVersion=next;
+  }else $('updateApp')?.remove();
  }catch{}finally{checkingUpdate=false}
 };
 watchApp();
