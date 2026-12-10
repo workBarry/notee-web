@@ -2829,7 +2829,9 @@ function endViewGesture(e){
    const bounds=movable(m)?elementBounds(b,m):null;
    if(bounds&&marqueeMatches(bounds,rect,crossing))indices.add(i);
   }
-  selectedMarks=indices.size?{board:b,indices}:null;syncGroupList();positionViewBox();return;
+  // The legacy canvas photo is stored separately from scene-indexed layers.
+  const base=showsOriginal(b)&&!isElementLocked(b,null)&&marqueeMatches(elementBounds(b,null),rect,crossing);
+  selectedMarks=base||indices.size?{board:b,indices,base}:null;syncGroupList();positionViewBox();return;
  }
  if(g.type==='move'){
   if(g.delta&&g.base){
@@ -4101,7 +4103,7 @@ function showTrash(){
 if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('./sw.js',import.meta.url)).catch(()=>{});
 try{db=await openStorage(()=>{$('notes').textContent='請關閉其他 NOTEE 分頁，這裡會接著更新。'});for(const card of await db.summaries())cards.set(card.id,card);list()}catch{$('notes').textContent='本機儲存無法開啟，請使用一般瀏覽模式。'}
 
-let devVersion='v156',checkingUpdate=false,waitingToReload=false;
+let devVersion='v157',checkingUpdate=false,waitingToReload=false;
 const applyUpdate=()=>{finishInlineText();if(objectDraft)document.activeElement?.blur();
  if(waitingToReload)return;
  waitingToReload=true;
