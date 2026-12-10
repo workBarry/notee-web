@@ -6,15 +6,15 @@ import {createBackup,prepareBackupImport,MAX_BACKUP_BYTES,maxGroupDepth,raster,t
 import {inRect,marqueeMatches,measurePinch,pinchGeometry,rectUnion,twoPointRect} from './canvas-geometry.js';
 
 import {coverKey,describeNote,openStorage} from './storage.js';
-const localStorage=Object.freeze({getItem:k=>globalThis.localStorage.getItem("notee-gate-a:4d9c83078003:"+k),setItem:(k,v)=>globalThis.localStorage.setItem("notee-gate-a:4d9c83078003:"+k,v),removeItem:k=>globalThis.localStorage.removeItem("notee-gate-a:4d9c83078003:"+k)});
+const localStorage=Object.freeze({getItem:k=>globalThis.localStorage.getItem("notee-gate-a:f674320a8662:"+k),setItem:(k,v)=>globalThis.localStorage.setItem("notee-gate-a:f674320a8662:"+k,v),removeItem:k=>globalThis.localStorage.removeItem("notee-gate-a:f674320a8662:"+k)});
 
 /* Gate A synthetic-only startup. Included in the separate static build only. */
 const gateA=await(async()=>{
- const build='4d9c83078003',title='iPhone 4K GPU test',fixtureId='gate-a-uhd-v1';
+ const build='f674320a8662',title='iPhone 4K GPU test',fixtureId='gate-a-uhd-v1';
  const url=new URL(location.href);url.searchParams.set('presenter','webgpu-mixed-photo');
  history.replaceState(null,'',url);
  const panel=document.createElement('section');panel.id='gateAReport';
- panel.innerHTML='<strong>NOTEE iPhone test</strong><p>合成圖片。用橡皮擦的「模糊」在圖片上拖曳。</p><output aria-live="polite"></output><div><button type="button" id="gateAFallback" disabled>測試切回 Canvas</button> <button type="button" id="gateACopy">複製結果</button></div><textarea id="gateAResult" aria-label="測試結果" readonly hidden></textarea>';
+ panel.innerHTML='<strong>NOTEE iPhone test</strong><p>合成圖片。用橡皮擦的「模糊」分別在左、中、右的格紋上拖曳，每筆後按「上一步」。</p><output aria-live="polite"></output><div><button type="button" id="gateAFallback" disabled>測試切回 Canvas</button> <button type="button" id="gateACopy">複製結果</button></div><textarea id="gateAResult" aria-label="測試結果" readonly hidden></textarea>';
  document.querySelector('main').before(panel);
  const result=panel.querySelector('#gateAResult'),fallback=panel.querySelector('#gateAFallback'),output=panel.querySelector('output'),liveModes=new Set(),states=[];
  let now='loading',failure='',loss=null,expected=false,deviceCreated=false;
@@ -34,9 +34,16 @@ const gateA=await(async()=>{
  if(!await db.note(fixtureId)){
   const w=3840,h=2160,c=document.createElement('canvas');c.width=w;c.height=h;
   const g=c.getContext('2d');g.scale(w/320,h/320);
-  g.fillStyle='#876515';g.fillRect(0,0,320,320);g.clearRect(95,97,44,94);
-  g.fillStyle='#468ab880';g.fillRect(98,111,188,95);
-  g.fillStyle='#ff8a76';g.fillRect(147,0,4,320);
+  // All three columns have sharp edges. Flat solid color does not visibly blur.
+  const palettes=[['#183655','#82bdbe'],['#642638','#ffc48c'],['#382754','#c6bbef']];
+  for(let y=0;y<320;y+=5)for(let x=0;x<320;x+=5){
+   const palette=palettes[Math.min(2,Math.floor(x/107))];
+   g.fillStyle=palette[((x+y)/5)%2];
+   g.fillRect(x,y,5,5);
+  }
+  for(let x=55;x<=265;x+=8){
+   g.fillStyle='#ffffff80';g.fillRect(x,195,1,35);
+  }
   const mark={kind:'image',asset:'img',points:[[0,0],[1,1]],locked:false,
    photoEdit:{perspectiveX:35,perspectiveY:-25,crop:[.125,.125,.875,.875],opacity:85},
    photoEffects:[{kind:'mosaic',radius:.016,points:[[.44,.44],[.49,.48],[.52,.50]]}]};

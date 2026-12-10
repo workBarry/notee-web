@@ -32,7 +32,7 @@ export function describeNote(note){
 export function openStorage(onBlocked){
 
  return new Promise((resolve,reject)=>{
-  const req=indexedDB.open('notee-gate-a-iphone-4d9c83078003',5);
+  const req=indexedDB.open('notee-gate-a-iphone-f674320a8662',5);
   req.onupgradeneeded=()=>{
    const db=req.result;
    if(!db.objectStoreNames.contains(NOTES))db.createObjectStore(NOTES,{keyPath:'id'});
